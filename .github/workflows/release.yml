@@ -149,11 +149,12 @@ jobs:
 
       - name: 更新 Homebrew tap 公式
         env:
-          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          # 优先 HOMEBREW_TAP_TOKEN；也接受简写 BCLI（两种都行，避免名字对不上就静默跳过）
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.BCLI }}
         run: |
           set -eu
           if [ -z "${TOKEN:-}" ]; then
-            echo "缺少 secret HOMEBREW_TAP_TOKEN（fine-grained PAT，homebrew-bcli 的 contents: write）" >&2
+            echo "缺少 secret：请设置 HOMEBREW_TAP_TOKEN（或 BCLI）—— fine-grained PAT，homebrew-bcli 的 contents: write" >&2
             exit 1
           fi
           TAG="${{ steps.v.outputs.tag }}"
