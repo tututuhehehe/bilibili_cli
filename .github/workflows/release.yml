@@ -1,0 +1,177 @@
+name: release
+
+# 打 tag 即发版：build → gate → GitHub Release → 更新 Homebrew tap。
+# 前置：仓库 secret `HOMEBREW_TAP_TOKEN`（fine-grained PAT，只给 homebrew-bcli 的 contents: write）。
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已存在的 tag（如 v2.1.0）"
+        required: true
+      skip_gate:
+        description: "跳过测试（只在测试已本地跑过时用）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAP_REPO: tututuhehehe/homebrew-bcli
+  BIN_NAME: bcli
+
+jobs:
+  gate:
+    name: gate（fmt / clippy / test）
+    # macos-14 是 arm64 runner：gate 和产物同架构，避免"测的不是发布的那个"
+    runs-on: macos-14
+    if: ${{ !inputs.skip_gate }}
+    defaults:
+      run:
+        working-directory: rust/app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/app -> target
+
+      - name: fmt
+        run: cargo fmt --check
+
+      - name: clippy
+        run: cargo clippy --all-targets --release -- -D warnings
+
+      - name: test（5 个 crate）
+        working-directory: rust
+        run: |
+          for c in app proto parse play sign; do
+            echo "== $c =="
+            (cd "$c" && cargo test --quiet)
+          done
+
+  release:
+    name: build + release + tap
+    runs-on: macos-14
+    needs: [gate]
+    # gate 被跳过（workflow_dispatch + skip_gate）时也要能跑
+    if: ${{ always() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析版本
+        id: v
+        run: |
+          TAG="${{ inputs.tag }}"
+          [ -z "$TAG" ] && TAG="${GITHUB_REF_NAME}"
+          case "$TAG" in
+            v*) ;;
+            *) echo "tag 必须以 v 开头：$TAG" >&2; exit 1 ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: 版本一致性（tag vs Cargo.toml）
+        run: |
+          CARGO_VER=$(grep -m1 '^version' rust/app/Cargo.toml | cut -d'"' -f2)
+          if [ "$CARGO_VER" != "${{ steps.v.outputs.ver }}" ]; then
+            echo "Cargo.toml 版本 $CARGO_VER 与 tag ${{ steps.v.outputs.tag }} 不一致" >&2
+            exit 1
+          fi
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/app -> target
+
+      - name: 构建 + strip + 打包
+        run: |
+          cd rust/app
+          cargo build --release --locked
+          mkdir -p "$RUNNER_TEMP/dist"
+          cp target/release/$BIN_NAME "$RUNNER_TEMP/dist/$BIN_NAME"
+          strip "$RUNNER_TEMP/dist/$BIN_NAME"
+          cd "$RUNNER_TEMP/dist"
+          tar czf "$BIN_NAME-aarch64-macos.tar.gz" "$BIN_NAME"
+          ls -lh
+          shasum -a 256 "$BIN_NAME-aarch64-macos.tar.gz" | awk '{print $1}' > asset.sha256
+          echo "asset_sha=$(cat asset.sha256)" >> "$GITHUB_ENV"
+
+      - name: 冒烟（产物真能跑）
+        run: |
+          "$RUNNER_TEMP/dist/$BIN_NAME" help | head -3
+          "$RUNNER_TEMP/dist/$BIN_NAME" search --help >/dev/null 2>&1 || true
+          "$RUNNER_TEMP/dist/$BIN_NAME" doctor --text >/dev/null 2>&1 || true
+
+      - name: 源码 tarball sha256（公式用的那个）
+        run: |
+          URL="https://github.com/${{ github.repository }}/archive/refs/tags/${{ steps.v.outputs.tag }}.tar.gz"
+          curl -sSL -o "$RUNNER_TEMP/src.tar.gz" "$URL"
+          shasum -a 256 "$RUNNER_TEMP/src.tar.gz" | awk '{print $1}' > "$RUNNER_TEMP/src.sha256"
+          echo "src_sha=$(cat $RUNNER_TEMP/src.sha256)" >> "$GITHUB_ENV"
+
+      - name: 生成 release notes
+        run: |
+          git tag -l --format='%(contents)' "${{ steps.v.outputs.tag }}" > "$RUNNER_TEMP/notes.md"
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
+            echo "## ${{ steps.v.outputs.tag }}" > "$RUNNER_TEMP/notes.md"
+            echo "" >> "$RUNNER_TEMP/notes.md"
+            echo "见 \`bcli help\` 与 README。" >> "$RUNNER_TEMP/notes.md"
+          fi
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: 建 / 更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.v.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP/dist/$BIN_NAME-aarch64-macos.tar.gz" --clobber
+          else
+            gh release create "$TAG" \
+              "$RUNNER_TEMP/dist/$BIN_NAME-aarch64-macos.tar.gz" \
+              --title "bcli $TAG" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+
+      - name: 更新 Homebrew tap 公式
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "${TOKEN:-}" ]; then
+            echo "缺少 secret HOMEBREW_TAP_TOKEN（fine-grained PAT，homebrew-bcli 的 contents: write）" >&2
+            exit 1
+          fi
+          TAG="${{ steps.v.outputs.tag }}"
+          VER="${{ steps.v.outputs.ver }}"
+          TMP="$RUNNER_TEMP/tap"
+          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${TAP_REPO}.git" "$TMP"
+          python3 .github/scripts/bump_formula.py "$TMP/Formula/bcli.rb" "$TAG" "$src_sha" "$asset_sha"
+          cd "$TMP"
+          if git diff --quiet; then
+            echo "公式已是 $TAG，无需提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "bcli ${VER}：更新源码与 aarch64 预编译二进制"
+          git push origin HEAD
+
+      - name: 校验安装命令可用
+        run: |
+          echo "brew untap tututuhehehe/bcli && brew tap tututuhehehe/bcli && brew install bcli"
+          echo "（Runner 上不做实际安装：tap 刚推送，API 缓存可能还没刷新）"

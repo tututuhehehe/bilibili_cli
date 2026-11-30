@@ -272,6 +272,29 @@ rust-anything app replay . --build rust/app/target/release/bcli   # 174/174，fa
 
 ---
 
+## 发版
+
+打 tag 即发版，流水线在 `.github/workflows/release.yml`：
+
+```bash
+# 1. 改 rust/app/Cargo.toml 的 version（必须与 tag 一致，流水线会校验）
+# 2. 打 annotated tag（tag message 会成为 release notes）
+git tag -a v2.2.0 -m "v2.2.0 —— 变更清单"
+git push origin main --tags
+```
+
+流水线做四件事：
+
+1. **gate**：`cargo fmt --check` / `clippy -D warnings` / 5 个 crate 的 `cargo test`（arm64 macOS runner）
+2. **build**：`cargo build --release --locked` → `strip` → `bcli-aarch64-macos.tar.gz`
+3. **release**：建 GitHub Release 并上传二进制资产
+4. **tap**：算源码 tarball 与资产的 sha256，改 `homebrew-bcli` 公式并推送
+
+前置：仓库 secret **`HOMEBREW_TAP_TOKEN`**（fine-grained PAT，只有 `homebrew-bcli` 的 `contents: write`）。
+没配这个 secret 时，流水线会停在 tap 那步并明确报错——不会静默发一个指向旧版本的公式。
+
+`replay`（离线基线）不在 CI 里跑：它依赖 `rust-anything`，本地 `push` 前跑一遍即可。
+
 ## 路线图
 
 - `follow`：拉关注列表初始化订阅（`x/relation/followings`，需登录）。
