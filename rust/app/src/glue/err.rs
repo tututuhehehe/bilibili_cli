@@ -1,10 +1,16 @@
 //! 错误模型：`CliError` / `LABELS` / `HINTS` / `CURL_EXIT` / `BIZ_CODES` / `report`，
 //! 以及命令胶水统一的 `Failure`（CliError 或未预期错误）→ 退出码。
+//! 另含 v2 契约信封：`ok_line` / `err_line` / `error_code` / `fail_exit_v2`。
 
 use std::io::Write;
 use std::process::ExitCode;
 
+use serde_json::{Value, json};
+
+/// v1：`list` / `dl` / `doctor` 的 `--json` 输出照旧。
 pub const SCHEMA: &str = "bilibili_cli.v1";
+/// v2：`search` / `sub` / `info`（默认输出）的契约信封。
+pub const SCHEMA_V2: &str = "bilibili_cli.v2";
 
 pub struct CliError {
     pub category: &'static str,
@@ -50,6 +56,108 @@ impl CliError {
     }
 }
 
+// ------------------------------------------------------------------ v2 契约信封
+
+/// 现有五层归因 category → 契约 `error.code`。
+/// 已是契约码的 category 原样透传（`not_found` / `no_result` / `no_subtitle` /
+/// `invalid_input` / `internal` 为 v2 新增 category）。
+pub fn error_code(category: &str) -> &'static str {
+    match category {
+        "network" | "tls" | "timeout" | "empty" => "network_error",
+        "blocked" | "rate_limit" => "blocked",
+        "auth" => "auth_required",
+        "rights" => "permission_denied",
+        "interface" | "server" => "upstream_error",
+        "missing" => "missing_dependency",
+        "not_found" => "not_found",
+        "no_result" => "no_result",
+        "no_subtitle" => "no_subtitle",
+        "invalid_input" => "invalid_input",
+        _ => "internal",
+    }
+}
+
+/// 每个 `error.code` 的 hint：一句**可执行的下一步**（产品要求，不写“请重试”式空话）。
+pub fn error_hint(code: &str) -> &'static str {
+    match code {
+        "invalid_input" => "核对参数：bcli help <command> 看用法",
+        "network_error" => "检查网络 / DNS 后重试；持续失败用 bcli doctor 自检",
+        "blocked" => "等几分钟再试，或减少 -n",
+        "auth_required" => "先执行 bcli login",
+        "permission_denied" => "大会员 / 充电内容需对应权益：换一条视频，或先 bcli login 确认账号",
+        "not_found" => "核对 BV 号或链接；先 bcli search <关键词> 搜到再复制 bvid",
+        "no_result" => "换个关键词，或 --sort play 看热门",
+        "no_subtitle" => "这条没有可用字幕：换一条视频，或用 bcli info 看内容指标",
+        "upstream_error" => "接口可能改版：稍后重试，持续出现请上报",
+        "missing_dependency" => "先装缺少的命令（brew install ffmpeg qrencode）",
+        _ => "重试一次；持续出现请上报",
+    }
+}
+
+/// category → 进程退出码（0 成功 / 2 参数 / 3 网络或接口 / 4 无结果或无字幕 /
+/// 5 需登录 / 6 缺依赖 / 7 权益不足）。
+pub fn exit_code_of(category: &str) -> u8 {
+    match error_code(category) {
+        "invalid_input" => 2,
+        "no_result" | "no_subtitle" => 4,
+        "auth_required" => 5,
+        "missing_dependency" => 6,
+        "permission_denied" => 7,
+        _ => 3,
+    }
+}
+
+/// 成功行：`{"ok":true,"schema":"bilibili_cli.v2","data":{…}}`（紧凑单行）。
+pub fn ok_line(data: Value) -> String {
+    serde_json::to_string(&json!({
+        "ok": true,
+        "schema": SCHEMA_V2,
+        "data": data,
+    }))
+    .unwrap_or_default()
+}
+
+/// 失败行：`{"ok":false,"schema":"bilibili_cli.v2","error":{code,message,hint}}`（紧凑单行）。
+pub fn err_line(e: &CliError) -> String {
+    let code = error_code(e.category);
+    serde_json::to_string(&json!({
+        "ok": false,
+        "schema": SCHEMA_V2,
+        "error": {
+            "code": code,
+            "message": e.summary,
+            "hint": error_hint(code),
+        },
+    }))
+    .unwrap_or_default()
+}
+
+/// v2 命令的失败出口：stdout 打 `err_line`，stderr 打人类可读细节，退出码按 category。
+/// `Die`（参数错）与 `Raw`（未预期）保留原有的 stderr 文案，不额外加框。
+pub fn fail_exit_v2(f: Failure) -> ExitCode {
+    match f {
+        Failure::Cli(e) => {
+            println!("{}", err_line(&e));
+            report(&e);
+            eprintln!("  下一步：{}", error_hint(error_code(e.category)));
+            ExitCode::from(exit_code_of(e.category))
+        }
+        Failure::Die(msg) => {
+            let e = CliError::new("invalid_input", msg.clone());
+            println!("{}", err_line(&e));
+            eprintln!("错误: {msg}");
+            ExitCode::from(2)
+        }
+        Failure::Raw(s) => {
+            let e = CliError::new("internal", format!("未预期错误: {s}"));
+            println!("{}", err_line(&e));
+            eprintln!("错误: {}", e.summary);
+            eprintln!("  下一步：{}", error_hint("internal"));
+            ExitCode::from(3)
+        }
+    }
+}
+
 /// `LABELS`（bilibili_cli.py:120）。
 pub fn label(category: &str) -> &str {
     match category {
@@ -64,6 +172,11 @@ pub fn label(category: &str) -> &str {
         "rate_limit" => "频率限制",
         "server" => "服务端",
         "missing" => "缺少依赖",
+        "invalid_input" => "参数",
+        "not_found" => "找不到资源",
+        "no_result" => "无结果",
+        "no_subtitle" => "无字幕",
+        "internal" => "内部错误",
         "unknown" => "未知",
         other => other,
     }
