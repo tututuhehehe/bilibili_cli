@@ -153,6 +153,18 @@ const CMDS: &[Cmd] = &[
                 err_name: "--cursor",
             },
             Opt {
+                long: "full",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--full",
+            },
+            Opt {
+                long: "no-fill",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--no-fill",
+            },
+            Opt {
                 long: "text",
                 short: None,
                 kind: Kind::Flag,

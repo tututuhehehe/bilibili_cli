@@ -66,6 +66,12 @@ pub fn command() -> Command {
                         .allow_hyphen_values(true)
                         .value_parser(value_parser!(String)),
                 )
+                .arg(Arg::new("full").long("full").action(ArgAction::SetTrue))
+                .arg(
+                    Arg::new("no_fill")
+                        .long("no-fill")
+                        .action(ArgAction::SetTrue),
+                )
                 .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
         )
         .subcommand(

@@ -1,14 +1,17 @@
 //! Glue from the front door to `proto-rs`：`search` 命令。
 //! 逐字对齐 `cmd_search`（bilibili_cli.py:1409）的输出与退出码。
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
 use clap::ArgMatches;
 use serde_json::{Map, Value, json};
 
-use crate::glue::err::{Failure, fail_exit};
+use crate::glue::creds::load_creds;
+use crate::glue::err::{CliError, Failure, fail_exit};
 use crate::glue::grpc::{SearchOpts, grpc_search, grpc_view, is_blocked_failure, jitter_sleep, search_collect};
+use crate::glue::http::{FetchSpec, fetch_json, view};
 
 /// 契约信封版本（MERGE-HOOK：并入 A 的 `glue::err` 后改用其常量）。
 pub const SCHEMA_V2: &str = "bilibili_cli.v2";
@@ -57,6 +60,8 @@ pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
         users: matches.get_flag("users"),
         desc: matches.get_flag("desc"),
         text: matches.get_flag("text"),
+        full: matches.get_flag("full"),
+        no_fill: matches.get_flag("no_fill"),
         cursor: matches.get_one::<String>("cursor").cloned(),
     };
 
@@ -74,7 +79,8 @@ struct SearchArgs {
     users: bool,
     desc: bool,
     text: bool,
-    /// 服务端分页游标：给了就从该游标续页，`-n` 只控本次条数。
+    full: bool,
+    no_fill: bool,
     cursor: Option<String>,
 }
 
@@ -217,9 +223,47 @@ fn cmd_search(a: &SearchArgs) -> Result<u32, Failure> {
         return render_text(&items, &a.keyword, &a.sort, a.users, a.desc);
     }
 
+    // 排序补数：`stow` 必有 favorite、`dm` 必有 danmaku；`--no-fill` 关闭。
+    let fill_key = if a.users || a.no_fill {
+        None
+    } else {
+        match a.sort.as_str() {
+            "stow" | "favorite" => Some("favorite"),
+            "dm" | "danmaku" => Some("danmaku"),
+            _ => None,
+        }
+    };
+
+    let mut cache = DetailCache::default();
     let mut items: Vec<Value> = Vec::with_capacity(page.items.len());
     for raw in &page.items {
-        items.push(if a.users { shape_user(raw) } else { shape_video(raw)? });
+        if a.users {
+            items.push(shape_user(raw, a.full));
+            continue;
+        }
+        let bvid = s_of(raw, "bvid");
+        let detail = if (a.full || fill_key.is_some()) && !bvid.is_empty() {
+            cache.get(&bvid, a.full)?
+        } else {
+            None
+        };
+        let mut item = shape_video(raw, detail.as_ref(), a.full)?;
+        if let Some(key) = fill_key
+            && let Some(d) = &detail
+        {
+            let v = d
+                .get("stats")
+                .and_then(|s| s.get(key))
+                .cloned()
+                .or_else(|| d.get(key).cloned())
+                .filter(|v| !v.is_null());
+            if let Some(v) = v
+                && let Some(obj) = item.as_object_mut()
+            {
+                obj.insert(key.to_string(), v);
+            }
+        }
+        items.push(item);
     }
 
     let mut data = Map::new();
@@ -234,10 +278,13 @@ fn cmd_search(a: &SearchArgs) -> Result<u32, Failure> {
 
 // ── 默认输出裁剪（每类只留约定字段）────────────────────────────────────────
 
-/// 视频卡：只有 7 键（bvid/title/url/author/play/duration_sec/published_at）。
-fn shape_video(raw: &Value) -> Result<Value, Failure> {
+/// 视频卡：默认 7 键（bvid/title/url/author/play/duration_sec/published_at）。
+/// `--full` 再按 `detail` 追加 aid/cover/duration_text/pubdate/desc/stats/pages/subtitle_list。
+/// `detail` 为 `None`（取详情失败）时这些字段整体缺省——该条降级，不影响其它条。
+fn shape_video(raw: &Value, detail: Option<&Value>, full: bool) -> Result<Value, Failure> {
+    let bvid = s_of(raw, "bvid");
     let mut out = Map::new();
-    out.insert("bvid".into(), json!(s_of(raw, "bvid")));
+    out.insert("bvid".into(), json!(bvid));
     out.insert("title".into(), json!(s_of(raw, "title")));
     out.insert("url".into(), json!(s_of(raw, "url")));
     let mut author = Map::new();
@@ -255,17 +302,258 @@ fn shape_video(raw: &Value) -> Result<Value, Failure> {
             json!(null)
         },
     );
+    if full
+        && let Some(d) = detail
+    {
+        let pick = |k: &str| d.get(k).cloned().unwrap_or(json!(null));
+        let or_raw = |k: &str| {
+            d.get(k)
+                .cloned()
+                .or_else(|| raw.get(k).cloned())
+                .unwrap_or(json!(null))
+        };
+        out.insert(
+            "aid".into(),
+            d.get("aid").cloned().unwrap_or_else(|| or_raw("aid")),
+        );
+        out.insert(
+            "cover".into(),
+            d.get("cover")
+                .or_else(|| d.get("pic"))
+                .cloned()
+                .unwrap_or_else(|| raw.get("cover").cloned().unwrap_or(json!(null))),
+        );
+        out.insert("duration_text".into(), or_raw("duration_text"));
+        out.insert(
+            "pubdate".into(),
+            d.get("pubdate").cloned().unwrap_or(json!(pubdate)),
+        );
+        out.insert("desc".into(), d.get("desc").cloned().unwrap_or(json!("")));
+        out.insert("stats".into(), pick("stats"));
+        out.insert("pages".into(), d.get("pages").cloned().unwrap_or(json!([])));
+        out.insert(
+            "subtitle_list".into(),
+            d.get("subtitle_list").cloned().unwrap_or(json!([])),
+        );
+    }
     Ok(Value::Object(out))
 }
 
-/// UP 主卡：只有 4 键（mid/name/url/fans）。
-fn shape_user(raw: &Value) -> Value {
+/// UP 主卡：默认 4 键（mid/name/url/fans），`--full` 追加 archives/level/sign/official/avatar。
+fn shape_user(raw: &Value, full: bool) -> Value {
     let mut out = Map::new();
     out.insert("mid".into(), raw.get("mid").cloned().unwrap_or(json!(0)));
     out.insert("name".into(), json!(s_of(raw, "name")));
     out.insert("url".into(), json!(s_of(raw, "url")));
     out.insert("fans".into(), raw.get("fans").cloned().unwrap_or(json!(0)));
+    if full {
+        out.insert(
+            "archives".into(),
+            raw.get("archives").cloned().unwrap_or(json!(0)),
+        );
+        out.insert("level".into(), raw.get("level").cloned().unwrap_or(json!(0)));
+        out.insert("sign".into(), json!(s_of(raw, "sign")));
+        out.insert("official".into(), json!(s_of(raw, "official")));
+        out.insert("avatar".into(), json!(s_of(raw, "avatar")));
+    }
     Value::Object(out)
+}
+
+/// 逐条的详情缓存兼节流：同一 bvid 每进程只请求一次，请求间 250~600ms 抖动、串行。
+#[derive(Default)]
+struct DetailCache {
+    map: HashMap<String, Option<Value>>,
+    calls: usize,
+}
+
+impl DetailCache {
+    fn get(&mut self, bvid: &str, with_subs: bool) -> Result<Option<Value>, Failure> {
+        if let Some(hit) = self.map.get(bvid) {
+            return Ok(hit.clone());
+        }
+        if self.calls > 0 {
+            jitter_sleep();
+        }
+        self.calls += 1;
+        match fetch_detail(
+            bvid,
+            &DetailOpts {
+                with_subs,
+                with_channels: false,
+            },
+        ) {
+            Ok(v) => {
+                self.map.insert(bvid.to_string(), Some(v.clone()));
+                Ok(Some(v))
+            }
+            Err(f) if is_blocked_failure(&f) => Err(f),
+            Err(_) => {
+                self.map.insert(bvid.to_string(), None);
+                Ok(None)
+            }
+        }
+    }
+}
+
+// ── detail 基座 ──────────────────────────────────────────────────────────────
+//
+// MERGE-HOOK(任务 A)：`glue::detail::fetch_detail(bvid, &DetailOpts{..})` 合入后，
+// 删掉下面的 `DetailOpts` / `fetch_detail` / `detail_fixture` / `subtitle_list`，
+// 改为 `use crate::glue::detail::{DetailOpts, fetch_detail};`。
+// 契约：返回结构与 `info` 完全一致（同一个 detail 结构，搜索侧只挑字段，不自己拼）。
+
+/// 详情抓取开关。
+pub struct DetailOpts {
+    pub with_subs: bool,
+    pub with_channels: bool,
+}
+
+/// 最简本版 detail：REST `view` + 可选字幕清单。
+pub fn fetch_detail(bvid: &str, opts: &DetailOpts) -> Result<Value, Failure> {
+    if let Some(dir) = crate::glue::grpc::fixture_dir() {
+        return detail_fixture(&dir, bvid);
+    }
+    let d = view(bvid)?;
+    let aid = i64_of(&d, "aid");
+    let cid = i64_of(&d, "cid");
+    let pubdate = i64_of(&d, "pubdate");
+    let iso_s = parse::port::iso(pubdate).map_err(Failure::Raw)?;
+    let dur = i64_of(&d, "duration");
+    let owner = d.get("owner").cloned().unwrap_or(json!({}));
+    let stat = d.get("stat").cloned().unwrap_or(json!({}));
+    let num = |k: &str| {
+        stat.get(k)
+            .and_then(|v| v.as_i64())
+            .map(|v| json!(v))
+            .unwrap_or(json!(0))
+    };
+    let mut stats = Map::new();
+    stats.insert("play".into(), num("view"));
+    stats.insert("danmaku".into(), num("danmaku"));
+    stats.insert("reply".into(), num("reply"));
+    stats.insert("favorite".into(), num("favorite"));
+    stats.insert("coin".into(), num("coin"));
+    stats.insert("share".into(), num("share"));
+    stats.insert("like".into(), num("like"));
+    let pages: Vec<Value> = d
+        .get("pages")
+        .and_then(|p| p.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|p| {
+            json!({
+                "page": p.get("page").cloned().unwrap_or(json!(null)),
+                "cid": p.get("cid").cloned().unwrap_or(json!(null)),
+                "title": p.get("part").cloned().unwrap_or(json!(null)),
+                "duration": p.get("duration").cloned().unwrap_or(json!(null)),
+            })
+        })
+        .collect();
+
+    let mut out = Map::new();
+    out.insert("id".into(), json!(bvid));
+    out.insert("aid".into(), json!(aid));
+    out.insert("cid".into(), json!(cid));
+    out.insert("title".into(), d.get("title").cloned().unwrap_or(json!(null)));
+    out.insert(
+        "url".into(),
+        json!(format!("https://www.bilibili.com/video/{bvid}")),
+    );
+    out.insert("cover".into(), d.get("pic").cloned().unwrap_or(json!(null)));
+    let mut author = Map::new();
+    author.insert("uid".into(), owner.get("mid").cloned().unwrap_or(json!(null)));
+    author.insert(
+        "name".into(),
+        owner.get("name").cloned().unwrap_or(json!(null)),
+    );
+    out.insert("author".into(), Value::Object(author));
+    out.insert("published_at".into(), json!(iso_s));
+    out.insert("published_date".into(), json!(&iso_s[..10]));
+    out.insert("pubdate".into(), json!(pubdate));
+    out.insert("duration_sec".into(), json!(dur));
+    out.insert(
+        "duration_text".into(),
+        json!(parse::port::fmt_dur(dur as f64).map_err(Failure::Raw)?),
+    );
+    out.insert("pages".into(), Value::Array(pages));
+    out.insert("stats".into(), Value::Object(stats));
+    out.insert("desc".into(), d.get("desc").cloned().unwrap_or(json!("")));
+    out.insert(
+        "subtitle_list".into(),
+        if opts.with_subs {
+            subtitle_list(bvid, cid)?
+        } else {
+            json!([])
+        },
+    );
+    if opts.with_channels {
+        out.insert("channels".into(), json!([]));
+    }
+    Ok(Value::Object(out))
+}
+
+/// 字幕清单（`x/player/wbi/v2`）。取不到不算错：返回空数组，`blocked` 仍然上抛。
+fn subtitle_list(bvid: &str, cid: i64) -> Result<Value, Failure> {
+    let creds = load_creds();
+    let cookie = creds
+        .get("cookie")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let url = format!("https://api.bilibili.com/x/player/wbi/v2?bvid={bvid}&cid={cid}");
+    let mut spec = FetchSpec::new().channel("web");
+    if !cookie.is_empty() {
+        spec = spec.cookie(&cookie);
+    }
+    let j = match fetch_json(&url, &spec) {
+        Ok(j) => j,
+        Err(f) if is_blocked_failure(&f) => return Err(f),
+        Err(_) => return Ok(json!([])),
+    };
+    let subs = j
+        .get("data")
+        .and_then(|d| d.get("subtitle"))
+        .and_then(|s| s.get("subtitles"))
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let list: Vec<Value> = subs
+        .iter()
+        .map(|s| {
+            let raw = s
+                .get("subtitle_url")
+                .and_then(|u| u.as_str())
+                .unwrap_or_default();
+            json!({
+                "lan": s.get("lan").cloned().unwrap_or(json!("")),
+                "lan_doc": s.get("lan_doc").cloned().unwrap_or(json!("")),
+                "url": if raw.starts_with("//") {
+                    format!("https:{raw}")
+                } else {
+                    raw.to_string()
+                },
+            })
+        })
+        .collect();
+    Ok(Value::Array(list))
+}
+
+/// 离线 detail 夹具：`detail_<bvid>.json` 优先，其次 `detail.json`（形状基线用）。
+fn detail_fixture(dir: &std::path::Path, bvid: &str) -> Result<Value, Failure> {
+    for name in [format!("detail_{bvid}.json"), "detail.json".to_string()] {
+        let p = dir.join(&name);
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            return serde_json::from_str(&text)
+                .map_err(|e| Failure::Raw(format!("夹具 {} 解析失败：{e}", p.display())));
+        }
+    }
+    Err(CliError::new(
+        "interface",
+        format!("离线夹具里没有 {bvid} 的 detail"),
+    )
+    .endpoint("fixtures/detail.json")
+    .into())
 }
 
 // ── `--text`：人类输出（逐字保持旧版）───────────────────────────────────────
@@ -408,6 +696,30 @@ mod tests {
         })
     }
 
+    fn detail() -> Value {
+        json!({
+            "id": "BV1K7tgzfEr4",
+            "aid": 114969496520225i64,
+            "cid": 31478451712i64,
+            "title": "海边山脉-野营车探险_ASMR",
+            "url": "https://www.bilibili.com/video/BV1K7tgzfEr4",
+            "cover": "http://i0.hdslb.com/bfs/archive/x.jpg",
+            "author": {"uid": 235733713, "name": "神秘的小白QAQ"},
+            "published_at": "2025-08-04T16:24:42+08:00",
+            "published_date": "2025-08-04",
+            "pubdate": 1754295882,
+            "duration_sec": 1519,
+            "duration_text": "25:19",
+            "pages": [{"page": 1, "cid": 31478451712i64, "title": "正片", "duration": 1519}],
+            "stats": {
+                "play": 470616, "danmaku": 546, "reply": 614, "favorite": 16301,
+                "coin": 851, "share": 2936, "like": 17903
+            },
+            "desc": "简介",
+            "subtitle_list": [{"lan": "zh-CN", "lan_doc": "中文（中国）", "url": "https://x"}],
+        })
+    }
+
     fn keys(v: &Value) -> Vec<&str> {
         v.as_object()
             .map(|o| o.keys().map(String::as_str).collect())
@@ -416,7 +728,7 @@ mod tests {
 
     #[test]
     fn default_video_item_keeps_only_seven_keys() {
-        let item = shape_video(&raw_video()).unwrap_or_else(|_| panic!("shape_video 失败"));
+        let item = shape_video(&raw_video(), None, false).unwrap_or_else(|_| panic!("shape_video 失败"));
         assert_eq!(
             keys(&item),
             vec![
@@ -450,15 +762,58 @@ mod tests {
     }
 
     #[test]
-    fn user_item_keeps_only_four_keys() {
+    fn full_video_item_carries_detail_fields() {
+        let d = detail();
+        let item = shape_video(&raw_video(), Some(&d), true).unwrap_or_else(|_| panic!("shape_video 失败"));
+        assert_eq!(
+            keys(&item),
+            vec![
+                "bvid",
+                "title",
+                "url",
+                "author",
+                "play",
+                "duration_sec",
+                "published_at",
+                "aid",
+                "cover",
+                "duration_text",
+                "pubdate",
+                "desc",
+                "stats",
+                "pages",
+                "subtitle_list"
+            ]
+        );
+        // 与 detail 结构逐字段一致（不自己拼）
+        assert_eq!(item["stats"], d["stats"]);
+        assert_eq!(item["pages"], d["pages"]);
+        assert_eq!(item["subtitle_list"], d["subtitle_list"]);
+        assert_eq!(item["aid"], d["aid"]);
+        assert_eq!(item["duration_text"], json!("25:19"));
+    }
+
+    #[test]
+    fn full_item_degrades_when_detail_missing() {
+        let item = shape_video(&raw_video(), None, true).unwrap_or_else(|_| panic!("shape_video 失败"));
+        assert_eq!(keys(&item).len(), 7, "取详情失败：只留默认 7 键，不整体失败");
+    }
+
+    #[test]
+    fn user_item_trims_and_extends() {
         let raw = json!({
             "kind": "user", "mid": 1499086905i64, "name": "Smore精致露营生活",
             "fans": 111, "archives": 23, "level": 2, "sign": "签名",
             "official": "官方", "avatar": "https://i0.hdslb.com/x.jpg",
             "url": "https://space.bilibili.com/1499086905",
         });
-        let lean = shape_user(&raw);
+        let lean = shape_user(&raw, false);
         assert_eq!(keys(&lean), vec!["mid", "name", "url", "fans"]);
+        let full = shape_user(&raw, true);
+        assert_eq!(
+            keys(&full),
+            vec!["mid", "name", "url", "fans", "archives", "level", "sign", "official", "avatar"]
+        );
     }
 
     #[test]
@@ -473,25 +828,69 @@ mod tests {
         assert_eq!(err["error"]["code"], json!("no_result"));
     }
 
-    /// 真实帧 → 端口 → 裁剪：默认 7 键，值与帧一致。
+    /// 真实帧 → 端口 → 裁剪：形状对得上（默认 7 键，值与帧一致）。
     #[test]
     fn fixture_frame_shapes_into_trimmed_items() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../fixtures/searchall_1.resp.bin");
         let frame = std::fs::read(&path).unwrap_or_else(|e| panic!("读 {path:?}: {e}"));
-        let top = proto::port::_pread(json!({ "$bytes": frame }))
-            .unwrap_or_else(|e| panic!("pread: {e}"));
+        let top = proto::port::_pread(json!({ "$bytes": frame })).unwrap_or_else(|e| panic!("pread: {e}"));
         let cards = proto::port::_prep(top, 4).unwrap_or_else(|e| panic!("prep: {e}"));
         assert!(!cards.is_empty(), "夹具里应有 Item");
         let item = proto::port::_pread(cards[0].clone()).unwrap_or_else(|e| panic!("item: {e}"));
         let raw = proto::port::_video_from_item(item).unwrap_or_else(|e| panic!("port: {e}"));
-        let shaped = shape_video(&raw).unwrap_or_else(|_| panic!("shape_video 失败"));
+        let shaped = shape_video(&raw, None, false).unwrap_or_else(|_| panic!("shape_video 失败"));
         assert_eq!(
             keys(&shaped),
-            vec!["bvid", "title", "url", "author", "play", "duration_sec", "published_at"]
+            vec![
+                "bvid",
+                "title",
+                "url",
+                "author",
+                "play",
+                "duration_sec",
+                "published_at"
+            ]
         );
         assert_eq!(shaped["bvid"], raw["bvid"]);
         assert_eq!(shaped["author"]["mid"], raw["mid"]);
+        assert_eq!(shaped["author"]["name"], raw["author"]);
         assert_eq!(shaped["play"], raw["play"]);
+        assert!(
+            shaped["url"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("https://www.bilibili.com/video/BV")
+        );
+    }
+
+    #[test]
+    fn detail_fixture_has_full_shape() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../fixtures/search/detail_BV1K7tgzfEr4.json");
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {path:?}: {e}"));
+        let d: Value = serde_json::from_str(&text).expect("detail json");
+        for k in [
+            "id",
+            "aid",
+            "cid",
+            "title",
+            "url",
+            "cover",
+            "author",
+            "published_at",
+            "published_date",
+            "pubdate",
+            "duration_sec",
+            "duration_text",
+            "pages",
+            "stats",
+            "desc",
+            "subtitle_list",
+        ] {
+            assert!(d.get(k).is_some(), "detail 夹具缺 {k}");
+        }
+        let item = shape_video(&raw_video(), Some(&d), true).unwrap_or_else(|_| panic!("shape_video 失败"));
+        assert_eq!(keys(&item).len(), 15);
     }
 }
