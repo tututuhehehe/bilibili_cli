@@ -68,18 +68,20 @@ bcli login --tv         云视听小电视扫码 → access_token（仅作为下
 兜底：环境变量 BILI_SESSDATA 可直接提供 cookie。
 "#;
 
-pub const HELP_DETAIL_LIST: &str = r#"bcli list <uid|链接> [-n 20] [--json] [--rights]
+pub const HELP_DETAIL_LIST: &str = r#"bcli list <uid|链接> [-n 20] [--rights] [--text] [--json]
 
   target    纯数字 uid，或 space.bilibili.com 链接（带 spm 参数也行）
   -n        条数，默认 20
-  --json    机器可读（schema: bilibili_cli.v1）
   --rights  逐条判定是否会员/充电专属（每条多一次请求，慢）
+  --text    人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
+  --json    无作用别名（默认已输出 JSON）
 
 例：bcli list 23947287 -n 5
-    bcli list "https://space.bilibili.com/23947287?spm_id_from=..." --json
+    bcli list "https://space.bilibili.com/23947287?spm_id_from=..." --rights
 
-字段：id / title / url / published_at(ISO8601) / published_date
-      duration_sec / duration_text / views / cover / paid / badges
+字段：data.author{mid,name} / data.total / data.count
+      items → bvid / title / url / published_at / duration_sec / play
+              + badges[]（--rights 追加 entitlement，付费内容另有 paid）
 "#;
 
 pub const HELP_DETAIL_SEARCH: &str = r#"bcli search <关键词> [-n 10] [--sort X] [--users] [--full] [--cursor TOKEN] [--no-fill] [--text] [--json]
@@ -133,7 +135,7 @@ pub const HELP_DETAIL_INFO: &str = r#"bcli info <BV|链接> [--text] [--json]
     bcli info BV1ocsd6jErz --text
 "#;
 
-pub const HELP_DETAIL_DL: &str = r#"bcli dl <BV|链接> [--audio] [--cover] [--quality Q] [--codec C] [--parallel N] [--subs] [--keep-parts] [-o DIR] [--json]
+pub const HELP_DETAIL_DL: &str = r#"bcli dl <BV|链接> [--audio] [--cover] [--quality Q] [--codec C] [--parallel N] [--subs] [--keep-parts] [-o DIR] [--text] [--json]
 
   --audio        只下音频 m4a（做笔记最快，体积约 1/10）
   --cover        同时保存封面 jpg（.info.json 的 cover 字段即其来源）
@@ -143,6 +145,11 @@ pub const HELP_DETAIL_DL: &str = r#"bcli dl <BV|链接> [--audio] [--cover] [--q
   --subs         同时保存字幕 srt
   --keep-parts   保留下载的临时分轨（排查用）
   -o             输出根目录，默认 ~/Documents/bilibili_content
+  --text         人类可读输出（进度也回到 stdout）
+  --json         无作用别名（默认已输出 JSON）
+
+默认 JSON：stdout 只有一行信封 {"ok":true,"data":{bvid,path,bytes,quality,channel,cover,subs,info_json,…}}，
+过程进度（→ [app] 视频 / 封面 / 字幕）走 stderr。
 
 通道：app 首选 → tv 降级 → 都失败则报错（不碰 web 端）
 产物：<DIR>/<UP主>/<YYYY-MM-DD>_<标题>.mp4（或 .m4a）
@@ -154,7 +161,10 @@ pub const HELP_DETAIL_DL: &str = r#"bcli dl <BV|链接> [--audio] [--cover] [--q
     bcli dl BV1Vbnn6iEfG -o /tmp/test
 "#;
 
-pub const HELP_DETAIL_DOCTOR: &str = r#"bcli doctor
+pub const HELP_DETAIL_DOCTOR: &str = r#"bcli doctor [--text] [--json]
+
+默认输出一行 JSON 信封：data.ok 是全项结论，data.checks[] 每项 {name, ok, detail}，
+退出码 0 = 全绿、3 = 有硬性缺失（缺 ffmpeg 或接口不通）。--text 打印人类可读报告。
 
 检查：curl / ffmpeg / qrencode / uv 是否就绪
       网页 cookie 与 TV token 的登录态
@@ -186,7 +196,9 @@ optional arguments:
   --rights              逐条判定是否会员/充电专属（每条多一次请求，慢）
 "#;
 
-pub const USAGE_LIST: &str = r#"usage: bilibili_cli list [-h] [-n LIMIT] [--json] [--rights] target
+pub const USAGE_LIST: &str = r#"usage: bilibili_cli list [-h] [-n LIMIT] [--json] [--text]
+                       [--rights]
+                       target
 "#;
 
 pub const SUBHELP_SEARCH: &str = r#"usage: bilibili_cli search [-h] [-n LIMIT]
@@ -283,7 +295,7 @@ pub const USAGE_INFO: &str = r#"usage: bilibili_cli info [-h] [--json] [--text] 
 
 pub const SUBHELP_DL: &str = r#"usage: bilibili_cli dl [-h] [--audio] [--cover] [--quality QUALITY]
                        [--codec {avc,hevc,av1}] [--parallel N] [-o OUT]
-                       [--subs] [--keep-parts] [--json]
+                       [--subs] [--keep-parts] [--text] [--json]
                        target
 
 positional arguments:
@@ -305,17 +317,19 @@ optional arguments:
 
 pub const USAGE_DL: &str = r#"usage: bilibili_cli dl [-h] [--audio] [--cover] [--quality QUALITY]
                        [--codec {avc,hevc,av1}] [--parallel N] [-o OUT]
-                       [--subs] [--keep-parts] [--json]
+                       [--subs] [--keep-parts] [--text] [--json]
                        target
 "#;
 
-pub const SUBHELP_DOCTOR: &str = r#"usage: bilibili_cli doctor [-h]
+pub const SUBHELP_DOCTOR: &str = r#"usage: bilibili_cli doctor [-h] [--json] [--text]
 
 optional arguments:
   -h, --help  show this help message and exit
+  --json      无作用别名（默认已输出 JSON）
+  --text      人类可读输出
 "#;
 
-pub const USAGE_DOCTOR: &str = r#"usage: bilibili_cli doctor [-h]
+pub const USAGE_DOCTOR: &str = r#"usage: bilibili_cli doctor [-h] [--json] [--text]
 "#;
 
 pub const SUBHELP_HELP: &str = r#"usage: bilibili_cli help [-h] [topic]

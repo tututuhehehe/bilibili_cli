@@ -1,2 +1,4 @@
-usage: bilibili_cli list [-h] [-n LIMIT] [--json] [--rights] target
+usage: bilibili_cli list [-h] [-n LIMIT] [--json] [--text]
+                       [--rights]
+                       target
 bilibili_cli list: error: argument -n/--limit: invalid int value: ''

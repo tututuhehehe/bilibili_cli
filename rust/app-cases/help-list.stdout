@@ -1,12 +1,14 @@
-bcli list <uid|链接> [-n 20] [--json] [--rights]
+bcli list <uid|链接> [-n 20] [--rights] [--text] [--json]
 
   target    纯数字 uid，或 space.bilibili.com 链接（带 spm 参数也行）
   -n        条数，默认 20
-  --json    机器可读（schema: bilibili_cli.v1）
   --rights  逐条判定是否会员/充电专属（每条多一次请求，慢）
+  --text    人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
+  --json    无作用别名（默认已输出 JSON）
 
 例：bcli list 23947287 -n 5
-    bcli list "https://space.bilibili.com/23947287?spm_id_from=..." --json
+    bcli list "https://space.bilibili.com/23947287?spm_id_from=..." --rights
 
-字段：id / title / url / published_at(ISO8601) / published_date
-      duration_sec / duration_text / views / cover / paid / badges
+字段：data.author{mid,name} / data.total / data.count
+      items → bvid / title / url / published_at / duration_sec / play
+              + badges[]（--rights 追加 entitlement，付费内容另有 paid）

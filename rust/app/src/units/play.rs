@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::glue::creds::{access_text, load_creds, qn_label};
 use crate::glue::detail::{DetailOpts, fetch_detail};
 use crate::glue::download::{download_track, merge, save_subs};
-use crate::glue::err::{Failure, SCHEMA, fail_exit, fail_exit_v2, ok_line};
+use crate::glue::err::{Failure, SCHEMA_V2, fail_exit_v2, ok_line};
 use crate::glue::http::view;
 use crate::glue::play::playurl;
 
@@ -22,7 +22,8 @@ pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
         .get_one::<OsString>("target")
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let as_json = matches.get_flag("json");
+    // 默认 JSON：人话进度进 stderr；--text 恢复旧的人类输出。
+    crate::ui::set_text(matches.get_flag("text"));
     match command {
         "info" => match cmd_info(&target, matches.get_flag("text")) {
             Ok(code) => ExitCode::from(code as u8),
@@ -49,12 +50,11 @@ pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
                 out_dir.as_deref(),
                 matches.get_flag("subs"),
                 matches.get_flag("keep_parts"),
-                as_json,
                 parallel,
                 cover,
             ) {
                 Ok(code) => ExitCode::from(code as u8),
-                Err(f) => fail_exit(f),
+                Err(f) => fail_exit_v2(f),
             }
         }
         _ => ExitCode::from(2),
@@ -218,7 +218,6 @@ fn cmd_dl(
     out_dir: Option<&str>,
     subs: bool,
     keep_parts: bool,
-    as_json: bool,
     parallel: i64,
     cover: bool,
 ) -> Result<u32, Failure> {
@@ -367,7 +366,7 @@ fn cmd_dl(
             );
         }
         let kbps = audio.get("bandwidth").and_then(|x| x.as_i64()).unwrap_or(0) / 1000;
-        println!("→ [{used}] 音频 · {kbps} kbps");
+        crate::ui::say(format!("→ [{used}] 音频 · {kbps} kbps"));
         out = base.join(format!("{stem}.m4a"));
         download_track(
             &play_port::_url_of(audio.clone()).map_err(Failure::Raw)?,
@@ -378,12 +377,12 @@ fn cmd_dl(
     } else {
         let vtmp = base.join(format!(".{stem}.video.m4s"));
         out = base.join(format!("{stem}.mp4"));
-        println!(
+        crate::ui::say(format!(
             "→ [{used}] 视频 {qn_text} · {}x{} · {}",
             video.get("width").and_then(|x| x.as_i64()).unwrap_or(0),
             video.get("height").and_then(|x| x.as_i64()).unwrap_or(0),
             video.get("codecs").and_then(|x| x.as_str()).unwrap_or("")
-        );
+        ));
         download_track(
             &play_port::_url_of(video.clone()).map_err(Failure::Raw)?,
             &vtmp,
@@ -413,8 +412,8 @@ fn cmd_dl(
     let dur = i64_of(&d, "duration");
     let desc_raw = d.get("desc").and_then(|x| x.as_str()).unwrap_or("");
     let mut meta = Map::new();
-    meta.insert("schema".into(), json!(SCHEMA));
-    meta.insert("id".into(), json!(bvid));
+    meta.insert("schema".into(), json!(SCHEMA_V2));
+    meta.insert("bvid".into(), json!(bvid));
     meta.insert("aid".into(), json!(aid));
     meta.insert("cid".into(), json!(cid));
     meta.insert("title".into(), json!(title));
@@ -424,7 +423,7 @@ fn cmd_dl(
     );
     let mut author = Map::new();
     author.insert(
-        "uid".into(),
+        "mid".into(),
         owner_obj.get("mid").cloned().unwrap_or(json!(null)),
     );
     author.insert("name".into(), json!(owner_name));
@@ -469,31 +468,36 @@ fn cmd_dl(
     )
     .map_err(|e| Failure::Raw(format!("{e}")))?;
 
+    let mut cover_path: Option<String> = None;
     if cover {
         let pic = d.get("pic").and_then(|x| x.as_str()).unwrap_or("");
         if !pic.is_empty() {
             let cpath = base.join(format!("{stem}.jpg"));
             match download_track(pic, &cpath, &referer, 1) {
-                Ok(_) => println!(
-                    "  封面 {}",
-                    cpath
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                ),
+                Ok(_) => {
+                    cover_path = Some(cpath.to_string_lossy().into_owned());
+                    crate::ui::say(format!(
+                        "  封面 {}",
+                        cpath
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    ))
+                }
                 Err(Failure::Cli(e)) => {
-                    eprintln!("  · 封面下载失败：{}（不影响主产物）", e.summary);
+                    crate::ui::warn(format!("  · 封面下载失败：{}（不影响主产物）", e.summary));
                 }
                 Err(other) => return Err(other),
             }
         }
     }
+    let mut sub_paths: Vec<String> = Vec::new();
     if subs {
         let stem_path = match side.rsplit_once('.') {
             Some((head, _)) => head.to_string(),
             None => side.clone(),
         };
-        save_subs(
+        sub_paths = save_subs(
             &bvid,
             cid,
             std::path::Path::new(&stem_path),
@@ -505,22 +509,44 @@ fn cmd_dl(
     let size_mb = std::fs::metadata(&out)
         .map(|m| m.len() as f64 / 1048576.0)
         .unwrap_or(0.0);
-    if as_json {
-        let mut full = meta;
-        full.insert("bytes".into(), json!((size_mb * 1048576.0) as i64));
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&Value::Object(full)).unwrap_or_default()
-        );
-    } else {
-        println!("✓ {out_str}  ({size_mb:.1} MB)");
-        println!(
+    // 交付物：默认 JSON 信封（stdout 只有这一行）；--text 打印人类摘要。
+    let mut data = Map::new();
+    for k in [
+        "bvid",
+        "title",
+        "url",
+        "published_at",
+        "duration_sec",
+        "duration_text",
+    ] {
+        if let Some(v) = meta.get(k) {
+            data.insert(k.into(), v.clone());
+        }
+    }
+    data.insert("path".into(), json!(out_str));
+    data.insert("bytes".into(), json!((size_mb * 1048576.0) as i64));
+    data.insert("audio_only".into(), json!(audio_only));
+    data.insert("quality".into(), json!(qn_text));
+    data.insert("quality_id".into(), json!(qn_id));
+    data.insert(
+        "codec".into(),
+        meta.get("codec").cloned().unwrap_or(json!(codec)),
+    );
+    data.insert("channel".into(), json!(used));
+    data.insert("cover".into(), json!(cover_path));
+    data.insert("subs".into(), json!(sub_paths));
+    data.insert("info_json".into(), json!(side));
+    let data = Value::Object(data);
+    if crate::ui::text_mode() {
+        crate::ui::say(format!("✓ {out_str}  ({size_mb:.1} MB)"));
+        crate::ui::say(format!(
             "  元数据 {}",
             std::path::Path::new(&side)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
-        );
+        ));
     }
+    println!("{}", ok_line(data));
     Ok(0)
 }

@@ -1,4 +1,6 @@
-usage: bilibili_cli doctor [-h]
+usage: bilibili_cli doctor [-h] [--json] [--text]
 
 optional arguments:
   -h, --help  show this help message and exit
+  --json      无作用别名（默认已输出 JSON）
+  --text      人类可读输出

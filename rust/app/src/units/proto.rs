@@ -39,7 +39,9 @@ fn json_error(f: Failure, text: bool) -> Result<u32, Failure> {
 
 pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
     if command == "doctor" {
-        return match cmd_doctor() {
+        let text = matches.get_flag("text");
+        crate::ui::set_text(text);
+        return match cmd_doctor(text) {
             Ok(code) => ExitCode::from(code as u8),
             Err(f) => fail_exit(f),
         };
@@ -87,23 +89,51 @@ struct SearchArgs {
     cursor: Option<String>,
 }
 
-fn cmd_doctor() -> Result<u32, Failure> {
+fn cmd_doctor(text: bool) -> Result<u32, Failure> {
     use crate::glue::download::which;
     use crate::glue::err::report;
     use crate::glue::http::{nav_name, user_videos};
 
+    // 每个检查项同时产出「人话行」与「结构化对象」，两条输出通道内容不漂。
+    let mut checks: Vec<Value> = Vec::new();
+    let mut say = |line: String, name: &str, ok: bool, detail: String| {
+        if text {
+            println!("{line}");
+        } else {
+            eprintln!("{line}");
+        }
+        checks.push(json!({"name": name, "ok": ok, "detail": detail}));
+    };
+
     let mut ok = true;
-    println!("环境检查：");
-    for name in ["curl", "ffmpeg", "qrencode", "uv"] {
-        let mark = if which(name).is_some() { "✓" } else { "·" };
-        println!("  {mark} {name}");
+    let bins: Vec<(&str, bool)> = ["curl", "ffmpeg", "qrencode", "uv"]
+        .iter()
+        .map(|n| (*n, which(n).is_some()))
+        .collect();
+    for (name, found) in &bins {
+        say(
+            format!("  {} {name}", if *found { "✓" } else { "·" }),
+            name,
+            *found,
+            if *found {
+                "已安装".into()
+            } else {
+                "未安装".into()
+            },
+        );
     }
     let ff = which("ffmpeg").is_some();
-    println!("  {} ffmpeg（合并音视频必需）", if ff { "✓" } else { "✗" });
     ok = ok && ff;
+    if !ff {
+        say(
+            "  ✗ ffmpeg（合并音视频必需）".to_string(),
+            "ffmpeg_required",
+            false,
+            "brew install ffmpeg".into(),
+        );
+    }
 
     let c = load_creds();
-    println!("登录态：");
     let cookie = c
         .get("cookie")
         .and_then(|x| x.as_str())
@@ -122,26 +152,56 @@ fn cmd_doctor() -> Result<u32, Failure> {
         } else {
             "未知".to_string()
         };
-        println!("  ✓ 网页 cookie{who_disp} · 保存于 {saved_disp}");
+        say(
+            format!("  ✓ 网页 cookie{who_disp} · 保存于 {saved_disp}"),
+            "login_web",
+            true,
+            who,
+        );
     } else {
-        println!("  · 未登录网页（只能拿 480P）");
+        say(
+            "  · 未登录网页（只能拿 480P）".to_string(),
+            "login_web",
+            false,
+            "bcli login".into(),
+        );
     }
-    if c.get("tv_access_token")
+    let tv = c
+        .get("tv_access_token")
         .and_then(|x| x.as_str())
-        .is_some_and(|t| !t.is_empty())
-    {
-        println!("  ✓ TV access_token（TV 通道可用）");
-    } else {
-        println!("  · 未登录 TV（TV 通道会跳过）");
-    }
+        .is_some_and(|t| !t.is_empty());
+    say(
+        if tv {
+            "  ✓ TV access_token（TV 通道可用）".to_string()
+        } else {
+            "  · 未登录 TV（TV 通道会跳过）".to_string()
+        },
+        "login_tv",
+        tv,
+        if tv {
+            "已登录".into()
+        } else {
+            "bcli login --tv".into()
+        },
+    );
 
     match user_videos("23947287", 3) {
-        Ok(v) => println!(
-            "环境接口：✓ 投稿接口连通（样例 {} 条）",
-            v.get("total").and_then(|x| x.as_i64()).unwrap_or(0)
-        ),
+        Ok(v) => {
+            let total = v.get("total").and_then(|x| x.as_i64()).unwrap_or(0);
+            say(
+                format!("环境接口：✓ 投稿接口连通（样例 {total} 条）"),
+                "api_space",
+                true,
+                format!("{total}"),
+            );
+        }
         Err(Failure::Cli(e)) => {
-            println!("环境接口：✗");
+            say(
+                "环境接口：✗".to_string(),
+                "api_space",
+                false,
+                e.summary.clone(),
+            );
             report(&e);
             ok = false;
         }
@@ -160,19 +220,41 @@ fn cmd_doctor() -> Result<u32, Failure> {
                     .chars()
                     .take(24)
                     .collect();
-                println!("搜索接口：✓ gRPC 搜索连通（{dt:.1}s，样例「{t24}」）");
+                say(
+                    format!("搜索接口：✓ gRPC 搜索连通（{dt:.1}s，样例「{t24}」）"),
+                    "api_search",
+                    true,
+                    format!("{dt:.2}s"),
+                );
             } else {
-                println!("搜索接口：✗ gRPC 返回空（接口可能改版）");
+                say(
+                    "搜索接口：✗ gRPC 返回空（接口可能改版）".to_string(),
+                    "api_search",
+                    false,
+                    "空结果".into(),
+                );
                 ok = false;
             }
         }
         Err(Failure::Cli(e)) => {
-            println!("搜索接口：✗");
+            say(
+                "搜索接口：✗".to_string(),
+                "api_search",
+                false,
+                e.summary.clone(),
+            );
             report(&e);
             ok = false;
         }
         Err(other) => return Err(other),
     }
+
+    let data = json!({
+        "ok": ok,
+        "checks": checks,
+        "binaries": bins.iter().map(|(n, f)| json!({"name": n, "found": f})).collect::<Vec<_>>(),
+    });
+    println!("{}", ok_line(data));
     Ok(if ok { 0 } else { 3 })
 }
 

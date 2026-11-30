@@ -11,7 +11,7 @@ use parse::port as parse_port;
 use play::port as play_port;
 use serde_json::{Map, Value, json};
 
-use crate::glue::err::{Failure, SCHEMA, fail_exit};
+use crate::glue::err::{Failure, fail_exit, fail_exit_v2, ok_line};
 use crate::glue::http::{user_name, user_videos, view};
 
 pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
@@ -31,12 +31,13 @@ pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let n = *matches.get_one::<i64>("limit").unwrap_or(&20);
-    let as_json = matches.get_flag("json");
+    let text = matches.get_flag("text");
+    crate::ui::set_text(text);
     let rights = matches.get_flag("rights");
 
-    match cmd_list(&target, n, as_json, rights) {
+    match cmd_list(&target, n, text, rights) {
         Ok(code) => ExitCode::from(code as u8),
-        Err(f) => fail_exit(f),
+        Err(f) => fail_exit_v2(f),
     }
 }
 
@@ -47,7 +48,7 @@ fn i64_of(v: &Value, k: &str) -> i64 {
     v.get(k).and_then(|x| x.as_i64()).unwrap_or(0)
 }
 
-fn cmd_list(target: &str, n: i64, as_json: bool, rights: bool) -> Result<u32, Failure> {
+fn cmd_list(target: &str, n: i64, text: bool, rights: bool) -> Result<u32, Failure> {
     let t = match parse_port::parse_target(target.to_string()) {
         Ok(v) => v,
         // 源码在此 die()（SystemExit，退出码 2）；Err 里就是完整 die 文案。
@@ -72,7 +73,7 @@ fn cmd_list(target: &str, n: i64, as_json: bool, rights: bool) -> Result<u32, Fa
         let dur = i64_of(&it, "duration");
         let iso_s = parse_port::iso(ctime).map_err(Failure::Raw)?;
         let mut row = Map::new();
-        row.insert("id".into(), json!(bvid));
+        row.insert("bvid".into(), json!(bvid));
         row.insert("title".into(), json!(s_of(&it, "title")));
         row.insert(
             "url".into(),
@@ -85,7 +86,7 @@ fn cmd_list(target: &str, n: i64, as_json: bool, rights: bool) -> Result<u32, Fa
             "duration_text".into(),
             json!(parse_port::fmt_dur(dur as f64).map_err(Failure::Raw)?),
         );
-        row.insert("views".into(), json!(i64_of(&it, "play")));
+        row.insert("play".into(), json!(i64_of(&it, "play")));
         row.insert("cover".into(), json!(s_of(&it, "cover")));
         row.insert(
             "paid".into(),
@@ -130,23 +131,40 @@ fn cmd_list(target: &str, n: i64, as_json: bool, rights: bool) -> Result<u32, Fa
         items.push(Value::Object(row));
     }
 
-    if as_json {
-        let mut env = Map::new();
-        env.insert("schema".into(), json!(SCHEMA));
-        env.insert("uid".into(), json!(uid));
+    if !text {
+        // 默认 6 键 + 视频卡；author/total 在 data 层（同一 UP 主，不重复进每条）。
+        let mut slim: Vec<Value> = Vec::new();
+        for v in &items {
+            let mut o = Map::new();
+            for k in [
+                "bvid",
+                "title",
+                "url",
+                "published_at",
+                "duration_sec",
+                "play",
+            ] {
+                o.insert(k.into(), v.get(k).cloned().unwrap_or(json!(null)));
+            }
+            for extra in ["badges", "paid", "entitlement"] {
+                if let Some(x) = v.get(extra) {
+                    o.insert(extra.into(), x.clone());
+                }
+            }
+            slim.push(Value::Object(o));
+        }
+        let mut data = Map::new();
         let mut author = Map::new();
-        author.insert("uid".into(), json!(uid));
+        author.insert("mid".into(), json!(uid));
         author.insert("name".into(), json!(name));
-        env.insert("author".into(), Value::Object(author));
-        env.insert(
+        data.insert("author".into(), Value::Object(author));
+        data.insert(
             "total".into(),
             res.get("total").cloned().unwrap_or(json!(items.len())),
         );
-        env.insert("items".into(), Value::Array(items));
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&Value::Object(env)).unwrap_or_default()
-        );
+        data.insert("count".into(), json!(slim.len()));
+        data.insert("items".into(), Value::Array(slim));
+        println!("{}", ok_line(Value::Object(data)));
         return Ok(0);
     }
 

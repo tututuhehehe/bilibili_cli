@@ -108,10 +108,12 @@ pub fn merge(video: &Path, audio: &Path, out: &Path) -> Result<(), Failure> {
 /// `_save_subs`（bilibili_cli.py:768）：下载视频时顺带存字幕。
 /// 复用 `glue::subtitle`：取全部语言、srt 格式；每条独立容错，失败静默跳过，
 /// 不影响主产物（「取最多 2 条」的限制已放宽为全部）。
-pub fn save_subs(bvid: &str, cid: i64, stem: &Path, creds: &Value, _referer: &str) {
+/// 下载时顺带取字幕：返回写出的字幕文件路径（失败静默跳过，不影响主产物）。
+pub fn save_subs(bvid: &str, cid: i64, stem: &Path, creds: &Value, _referer: &str) -> Vec<String> {
+    let mut saved: Vec<String> = Vec::new();
     let table = match subtitle_table(bvid, cid, creds) {
         Ok(t) => t,
-        Err(_) => return,
+        Err(_) => return saved,
     };
     let dir = match stem.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
@@ -132,13 +134,15 @@ pub fn save_subs(bvid: &str, cid: i64, stem: &Path, creds: &Value, _referer: &st
             Ok(()) => target,
             Err(_) => PathBuf::from(&exported.path),
         };
-        println!(
+        saved.push(path.to_string_lossy().into_owned());
+        crate::ui::say(format!(
             "  字幕 {}",
             path.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
-        );
+        ));
     }
+    saved
 }
 
 #[cfg(test)]

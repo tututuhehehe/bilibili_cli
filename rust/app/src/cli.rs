@@ -144,6 +144,7 @@ pub fn command() -> Command {
                         .value_parser(py_int_cli),
                 )
                 .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue))
                 .arg(Arg::new("rights").long("rights").action(ArgAction::SetTrue)),
         )
         .subcommand(
@@ -164,7 +165,9 @@ pub fn command() -> Command {
         .subcommand(
             Command::new("doctor")
                 .disable_help_flag(true)
-                .infer_long_args(true),
+                .infer_long_args(true)
+                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
         )
         .subcommand(
             Command::new("login")
@@ -219,6 +222,7 @@ pub fn command() -> Command {
                         .long("keep-parts")
                         .action(ArgAction::SetTrue),
                 )
-                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
+                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
         )
 }

@@ -5,6 +5,7 @@ mod cli;
 mod front_texts;
 mod frontspec;
 mod glue;
+mod ui;
 mod units;
 
 use std::ffi::OsString;

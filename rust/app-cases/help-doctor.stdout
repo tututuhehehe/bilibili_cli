@@ -1,4 +1,7 @@
-bcli doctor
+bcli doctor [--text] [--json]
+
+默认输出一行 JSON 信封：data.ok 是全项结论，data.checks[] 每项 {name, ok, detail}，
+退出码 0 = 全绿、3 = 有硬性缺失（缺 ffmpeg 或接口不通）。--text 打印人类可读报告。
 
 检查：curl / ffmpeg / qrencode / uv 是否就绪
       网页 cookie 与 TV token 的登录态

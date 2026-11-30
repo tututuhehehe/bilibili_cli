@@ -1,4 +1,4 @@
-bcli dl <BV|链接> [--audio] [--cover] [--quality Q] [--codec C] [--parallel N] [--subs] [--keep-parts] [-o DIR] [--json]
+bcli dl <BV|链接> [--audio] [--cover] [--quality Q] [--codec C] [--parallel N] [--subs] [--keep-parts] [-o DIR] [--text] [--json]
 
   --audio        只下音频 m4a（做笔记最快，体积约 1/10）
   --cover        同时保存封面 jpg（.info.json 的 cover 字段即其来源）
@@ -8,6 +8,11 @@ bcli dl <BV|链接> [--audio] [--cover] [--quality Q] [--codec C] [--parallel N]
   --subs         同时保存字幕 srt
   --keep-parts   保留下载的临时分轨（排查用）
   -o             输出根目录，默认 ~/Documents/bilibili_content
+  --text         人类可读输出（进度也回到 stdout）
+  --json         无作用别名（默认已输出 JSON）
+
+默认 JSON：stdout 只有一行信封 {"ok":true,"data":{bvid,path,bytes,quality,channel,cover,subs,info_json,…}}，
+过程进度（→ [app] 视频 / 封面 / 字幕）走 stderr。
 
 通道：app 首选 → tv 降级 → 都失败则报错（不碰 web 端）
 产物：<DIR>/<UP主>/<YYYY-MM-DD>_<标题>.mp4（或 .m4a）

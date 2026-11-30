@@ -7,9 +7,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-/// v1：`list` / `dl` / `doctor` 的 `--json` 输出照旧。
-pub const SCHEMA: &str = "bilibili_cli.v1";
-/// v2：`search` / `sub` / `info`（默认输出）的契约信封。
+/// 全部命令统一使用的契约版本：`{ok, schema, data}` / `{ok, schema, error}`。
 pub const SCHEMA_V2: &str = "bilibili_cli.v2";
 
 pub struct CliError {

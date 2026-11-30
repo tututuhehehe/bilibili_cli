@@ -114,6 +114,12 @@ const CMDS: &[Cmd] = &[
                 err_name: "--json",
             },
             Opt {
+                long: "text",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--text",
+            },
+            Opt {
                 long: "rights",
                 short: None,
                 kind: Kind::Flag,
@@ -317,6 +323,12 @@ const CMDS: &[Cmd] = &[
                 kind: Kind::Flag,
                 err_name: "--json",
             },
+            Opt {
+                long: "text",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--text",
+            },
         ],
     },
     Cmd {
@@ -325,7 +337,20 @@ const CMDS: &[Cmd] = &[
         subhelp: SUBHELP_DOCTOR,
         required: None,
         arity: Arity::Single,
-        opts: &[],
+        opts: &[
+            Opt {
+                long: "json",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--json",
+            },
+            Opt {
+                long: "text",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--text",
+            },
+        ],
     },
     Cmd {
         name: "help",
