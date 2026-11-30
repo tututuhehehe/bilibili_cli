@@ -330,4 +330,3 @@ pub const USAGE_HELP: &str = r#"usage: bilibili_cli help [-h] [topic]
 
 pub const TOP_USAGE: &str = r#"usage: bilibili_cli [-h] {login,list,search,info,sub,dl,doctor,help} ...
 "#;
-

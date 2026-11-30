@@ -21,13 +21,11 @@ use serde_json::{Map, Value, json};
 
 use crate::glue::creds::load_creds;
 use crate::glue::err::{
-    CliError, Failure, err_line_any, error_code, error_obj_of as error_obj, fail_exit,
-    ok_line,
+    CliError, Failure, err_line_any, error_code, error_obj_of as error_obj, fail_exit, ok_line,
 };
 use crate::glue::http::{FetchSpec, fetch_json, view};
 use crate::glue::subtitle::{
-    SubFile, export, has_subtitle_url, lang_of, no_subtitle, session_dir, subtitle_table,
-    with_lang,
+    SubFile, export, has_subtitle_url, lang_of, no_subtitle, session_dir, subtitle_table, with_lang,
 };
 
 pub fn run(matches: &ArgMatches) -> ExitCode {
@@ -36,7 +34,6 @@ pub fn run(matches: &ArgMatches) -> ExitCode {
         Err(f) => fail_exit(f),
     }
 }
-
 
 // ------------------------------------------------------------------ 参数
 
@@ -107,7 +104,10 @@ fn resolve(t: &Value) -> Result<(String, Vec<PageSel>, i64), Failure> {
         view(&bvid)?
     };
     let bvid = if bvid.is_empty() {
-        d.get("bvid").and_then(|x| x.as_str()).unwrap_or("").to_string()
+        d.get("bvid")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
     } else {
         bvid
     };
@@ -249,10 +249,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
     let creds = load_creds();
     let cookie = sign::port::cookie_header(creds.clone()).map_err(Failure::Raw)?;
     if cookie.trim().is_empty() {
-        let f = Failure::Cli(CliError::new(
-            "auth",
-            "字幕接口需要登录态：当前没有 cookie",
-        ));
+        let f = Failure::Cli(CliError::new("auth", "字幕接口需要登录态：当前没有 cookie"));
         println!("{}", err_line_any(&f));
         return Ok(5);
     }
@@ -293,10 +290,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
         let wanted = match wanted_pages(page_arg, all, &pages, main_cid) {
             Ok(v) => v,
             Err(n) => {
-                let f = Failure::Cli(CliError::new(
-                    "no_page",
-                    format!("该视频没有第 {n} 个分P"),
-                ));
+                let f = Failure::Cli(CliError::new("no_page", format!("该视频没有第 {n} 个分P")));
                 if let Some(exit) = absorb(&f, &bvid, &mut items) {
                     println!("{}", err_line_any(&f));
                     return Ok(exit);
@@ -440,7 +434,10 @@ fn finish(items: Vec<Value>, text: bool) -> Result<u8, Failure> {
         o.insert("schema".into(), json!(crate::glue::err::SCHEMA_V2));
         o.insert("error".into(), err);
         o.insert("data".into(), data);
-        println!("{}", serde_json::to_string(&Value::Object(o)).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string(&Value::Object(o)).unwrap_or_default()
+        );
     }
     Ok(exit)
 }
@@ -540,10 +537,7 @@ mod tests {
 
         let blocked = error_obj(&Failure::Cli(CliError::new("blocked", "HTTP 412")));
         assert_eq!(blocked["code"], json!("blocked"));
-        assert_eq!(
-            blocked["hint"],
-            json!("等几分钟再试，或减少 -n")
-        );
+        assert_eq!(blocked["hint"], json!("等几分钟再试，或减少 -n"));
     }
 
     #[test]
@@ -585,15 +579,21 @@ mod tests {
 
     #[test]
     fn wanted_pages_page_all_default() {
-        let pages = [
-            PageSel { page: 1, cid: 11 },
-            PageSel { page: 2, cid: 22 },
-        ];
-        assert_eq!(wanted_pages(None, false, &pages, 11).ok().unwrap()[0].cid, 11);
+        let pages = [PageSel { page: 1, cid: 11 }, PageSel { page: 2, cid: 22 }];
+        assert_eq!(
+            wanted_pages(None, false, &pages, 11).ok().unwrap()[0].cid,
+            11
+        );
         assert_eq!(wanted_pages(None, true, &pages, 11).ok().unwrap().len(), 2);
-        assert_eq!(wanted_pages(Some(2), false, &pages, 11).ok().unwrap()[0].cid, 22);
+        assert_eq!(
+            wanted_pages(Some(2), false, &pages, 11).ok().unwrap()[0].cid,
+            22
+        );
         assert_eq!(wanted_pages(Some(9), false, &pages, 11), Err(9));
         // 单P 视频：pages 缺失时 --page 1 退主 cid
-        assert_eq!(wanted_pages(Some(1), false, &[], 33).ok().unwrap()[0].cid, 33);
+        assert_eq!(
+            wanted_pages(Some(1), false, &[], 33).ok().unwrap()[0].cid,
+            33
+        );
     }
 }

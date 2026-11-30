@@ -372,7 +372,8 @@ fn rpc_retry(path: &str, payload: &[u8]) -> Result<Vec<u8>, Failure> {
         }
         match grpc_call(path, payload, 20) {
             Ok(body) => {
-                let head = String::from_utf8_lossy(&body[..body.len().min(512)]).to_ascii_lowercase();
+                let head =
+                    String::from_utf8_lossy(&body[..body.len().min(512)]).to_ascii_lowercase();
                 if head.contains("<html") || head.contains("captcha") {
                     return Err(CliError::new("blocked", "返回的是网页拦截页而不是 gRPC 帧")
                         .endpoint(path)
@@ -544,7 +545,6 @@ pub fn grpc_search(
     }
     Ok(out)
 }
-
 
 /// `SORT_APP`（bilibili_cli.py:1117）。
 fn sort_app(sort: &str) -> i64 {

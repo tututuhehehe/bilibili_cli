@@ -8,11 +8,9 @@ use std::process::ExitCode;
 use clap::ArgMatches;
 use serde_json::{Map, Value, json};
 
-use crate::glue::detail::{DetailOpts, fetch_detail};
-use crate::glue::err::{
-    Failure, err_line_parts, error_code, fail_exit, ok_line,
-};
 use crate::glue::creds::load_creds;
+use crate::glue::detail::{DetailOpts, fetch_detail};
+use crate::glue::err::{Failure, err_line_parts, error_code, fail_exit, ok_line};
 use crate::glue::grpc::{
     SearchOpts, grpc_search, is_blocked_failure, jitter_sleep, search_collect,
 };
@@ -90,7 +88,7 @@ struct SearchArgs {
 }
 
 fn cmd_doctor() -> Result<u32, Failure> {
-        use crate::glue::download::which;
+    use crate::glue::download::which;
     use crate::glue::err::report;
     use crate::glue::http::{nav_name, user_videos};
 
@@ -312,9 +310,7 @@ fn shape_video(raw: &Value, detail: Option<&Value>, full: bool) -> Result<Value,
             json!(null)
         },
     );
-    if full
-        && let Some(d) = detail
-    {
+    if full && let Some(d) = detail {
         let pick = |k: &str| d.get(k).cloned().unwrap_or(json!(null));
         let or_raw = |k: &str| {
             d.get(k)
@@ -358,7 +354,10 @@ fn shape_user(raw: &Value, full: bool) -> Value {
             "archives".into(),
             raw.get("archives").cloned().unwrap_or(json!(0)),
         );
-        out.insert("level".into(), raw.get("level").cloned().unwrap_or(json!(0)));
+        out.insert(
+            "level".into(),
+            raw.get("level").cloned().unwrap_or(json!(0)),
+        );
         out.insert("sign".into(), json!(s_of(raw, "sign")));
         out.insert("official".into(), json!(s_of(raw, "official")));
         out.insert("avatar".into(), json!(s_of(raw, "avatar")));
@@ -529,7 +528,6 @@ fn render_text(
     Ok(0)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,7 +582,8 @@ mod tests {
 
     #[test]
     fn default_video_item_keeps_only_seven_keys() {
-        let item = shape_video(&raw_video(), None, false).unwrap_or_else(|_| panic!("shape_video 失败"));
+        let item =
+            shape_video(&raw_video(), None, false).unwrap_or_else(|_| panic!("shape_video 失败"));
         assert_eq!(
             keys(&item),
             vec![
@@ -620,7 +619,8 @@ mod tests {
     #[test]
     fn full_video_item_carries_detail_fields() {
         let d = detail();
-        let item = shape_video(&raw_video(), Some(&d), true).unwrap_or_else(|_| panic!("shape_video 失败"));
+        let item = shape_video(&raw_video(), Some(&d), true)
+            .unwrap_or_else(|_| panic!("shape_video 失败"));
         assert_eq!(
             keys(&item),
             vec![
@@ -653,8 +653,13 @@ mod tests {
 
     #[test]
     fn full_item_degrades_when_detail_missing() {
-        let item = shape_video(&raw_video(), None, true).unwrap_or_else(|_| panic!("shape_video 失败"));
-        assert_eq!(keys(&item).len(), 7, "取详情失败：只留默认 7 键，不整体失败");
+        let item =
+            shape_video(&raw_video(), None, true).unwrap_or_else(|_| panic!("shape_video 失败"));
+        assert_eq!(
+            keys(&item).len(),
+            7,
+            "取详情失败：只留默认 7 键，不整体失败"
+        );
     }
 
     #[test]
@@ -670,7 +675,9 @@ mod tests {
         let full = shape_user(&raw, true);
         assert_eq!(
             keys(&full),
-            vec!["mid", "name", "url", "fans", "archives", "level", "sign", "official", "avatar"]
+            vec![
+                "mid", "name", "url", "fans", "archives", "level", "sign", "official", "avatar"
+            ]
         );
     }
 
@@ -692,7 +699,8 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../fixtures/searchall_1.resp.bin");
         let frame = std::fs::read(&path).unwrap_or_else(|e| panic!("读 {path:?}: {e}"));
-        let top = proto::port::_pread(json!({ "$bytes": frame })).unwrap_or_else(|e| panic!("pread: {e}"));
+        let top = proto::port::_pread(json!({ "$bytes": frame }))
+            .unwrap_or_else(|e| panic!("pread: {e}"));
         let cards = proto::port::_prep(top, 4).unwrap_or_else(|e| panic!("prep: {e}"));
         assert!(!cards.is_empty(), "夹具里应有 Item");
         let item = proto::port::_pread(cards[0].clone()).unwrap_or_else(|e| panic!("item: {e}"));
@@ -747,7 +755,8 @@ mod tests {
         ] {
             assert!(d.get(k).is_some(), "detail 夹具缺 {k}");
         }
-        let item = shape_video(&raw_video(), Some(&d), true).unwrap_or_else(|_| panic!("shape_video 失败"));
+        let item = shape_video(&raw_video(), Some(&d), true)
+            .unwrap_or_else(|_| panic!("shape_video 失败"));
         // 默认 7 键 + aid/cover/desc/stats/pages/duration_text/pubdate（subtitles 不进 search）
         assert_eq!(keys(&item).len(), 14);
     }

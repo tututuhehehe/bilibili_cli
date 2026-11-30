@@ -140,11 +140,9 @@ fn needs_retry(entries: &[Value]) -> bool {
     if entries.is_empty() || entries.iter().any(has_subtitle_url) {
         return false;
     }
-    !entries.iter().all(|e| {
-        e.get("is_lock")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(false)
-    })
+    !entries
+        .iter()
+        .all(|e| e.get("is_lock").and_then(|x| x.as_bool()).unwrap_or(false))
 }
 
 fn subtitles_of(j: &Value) -> Vec<Value> {
@@ -260,19 +258,27 @@ pub fn file_name(bvid: &str, page: i64, lang: &str, ext: &str) -> String {
             }
         })
         .collect();
-    let safe = if safe.is_empty() { "sub0".to_string() } else { safe };
+    let safe = if safe.is_empty() {
+        "sub0".to_string()
+    } else {
+        safe
+    };
     format!("{bvid}.p{page}.{safe}.{ext}")
 }
 
 fn fetch_subtitle_body(url: &str, referer: &str) -> Result<String, Failure> {
     let (body, http) = curl(url, &CurlSpec::new().referer(Some(referer)))?;
     if http == 403 || http == 412 || http == 429 || body.trim_start().starts_with('<') {
-        return Err(blocked(format!("字幕 JSON 返回 HTTP {http}，拿到的是拦截页")));
+        return Err(blocked(format!(
+            "字幕 JSON 返回 HTTP {http}，拿到的是拦截页"
+        )));
     }
     if http >= 400 {
-        return Err(CliError::new("network", format!("字幕 JSON 下载返回 HTTP {http}"))
-            .http(http)
-            .into());
+        return Err(
+            CliError::new("network", format!("字幕 JSON 下载返回 HTTP {http}"))
+                .http(http)
+                .into(),
+        );
     }
     Ok(body)
 }
@@ -372,7 +378,9 @@ mod tests {
         // 有条目、无 url、未锁 → 瞬时抖动，重取
         assert!(needs_retry(&[json!({"lan": "ai-zh", "subtitle_url": ""})]));
         // 有可用 url → 不需要
-        assert!(!needs_retry(&[json!({"lan": "zh-CN", "subtitle_url": "//x/y.json"})]));
+        assert!(!needs_retry(&[
+            json!({"lan": "zh-CN", "subtitle_url": "//x/y.json"})
+        ]));
         // 真无字幕（空表）→ 不需要
         assert!(!needs_retry(&[]));
         // 字幕被锁（长期无 url）→ 不需要，省一次请求
