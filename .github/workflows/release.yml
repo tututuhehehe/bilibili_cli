@@ -138,14 +138,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ steps.v.outputs.tag }}"
+          ASSET="$BIN_NAME-aarch64-macos.tar.gz"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$RUNNER_TEMP/dist/$BIN_NAME-aarch64-macos.tar.gz" --clobber
+            # 已发过：资产存在就不覆盖。重跑同一版本不该悄悄换产物（会让公式 sha 失配）
+            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$ASSET"; then
+              echo "release $TAG 已存在且含 $ASSET，跳过上传"
+            else
+              gh release upload "$TAG" "$RUNNER_TEMP/dist/$ASSET"
+            fi
           else
-            gh release create "$TAG" \
-              "$RUNNER_TEMP/dist/$BIN_NAME-aarch64-macos.tar.gz" \
+            gh release create "$TAG" "$RUNNER_TEMP/dist/$ASSET" \
               --title "bcli $TAG" \
               --notes-file "$RUNNER_TEMP/notes.md"
           fi
+
+      - name: 以「线上资产」为准重算 sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 公式必须指向真正发布的那个文件，而不是本地刚 build 出来的那个
+          cd "$RUNNER_TEMP"
+          gh release download "${{ steps.v.outputs.tag }}" --repo "${{ github.repository }}" \
+            -p "$BIN_NAME-aarch64-macos.tar.gz" -O published.tar.gz --clobber
+          shasum -a 256 published.tar.gz | awk '{print $1}' > asset.sha256
+          echo "asset_sha=$(cat asset.sha256)" >> "$GITHUB_ENV"
+          echo "线上资产 sha256: $(cat asset.sha256)"
 
       - name: 更新 Homebrew tap 公式
         env:
