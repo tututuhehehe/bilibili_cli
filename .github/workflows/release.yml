@@ -179,12 +179,30 @@ jobs:
           TMP="$RUNNER_TEMP/tap"
           git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${TAP_REPO}.git" "$TMP"
 
-          # 写权限预检：token 只有读权限时 clone 会成功、到最后 push 才 403，
-          # 这里提前问一次，报错直接给出要改哪个开关。
-          if ! git -C "$TMP" push --dry-run origin HEAD >/dev/null 2>&1; then
-            echo "token 对该 tap 仓库没有写权限：把 PAT 的 Repository permissions → Contents 改成 Read and write" >&2
-            exit 1
-          fi
+          # 权限预检：公开仓库 clone 不需要授权，所以"clone 成功"不代表 token 有权限。
+          # 直接问 API 的 permissions 字段，把「没授权这个仓库」和「只读」分开报。
+          PERM=$(curl -sS -H "Authorization: Bearer ${TOKEN}" \
+                   -H "Accept: application/vnd.github+json" \
+                   "https://api.github.com/repos/${TAP_REPO}")
+          HAS_PUSH=$(printf '%s' "$PERM" | python3 -c "
+          import json,sys
+          try: d=json.load(sys.stdin)
+          except Exception: print('parse_error'); raise SystemExit
+          if d.get('message'): print('no_access'); raise SystemExit
+          print('yes' if d.get('permissions',{}).get('push') else 'read_only')
+          ")
+          case "$HAS_PUSH" in
+            yes) ;;
+            read_only)
+              echo "token 能访问 ${TAP_REPO} 但没有写权限：PAT → Permissions → Repository permissions → Contents 改成 Read and write" >&2
+              exit 1 ;;
+            no_access)
+              echo "token 未被授权访问 ${TAP_REPO}：PAT → Repository access → Only select repositories 里勾上 homebrew-bcli" >&2
+              exit 1 ;;
+            *)
+              echo "无法用该 token 查询 ${TAP_REPO} 权限（返回：$(printf '%s' "$PERM" | head -c 200)）" >&2
+              exit 1 ;;
+          esac
 
           python3 .github/scripts/bump_formula.py "$TMP/Formula/bcli.rb" "$TAG" "$src_sha" "$asset_sha"
           cd "$TMP"
