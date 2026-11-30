@@ -8,36 +8,14 @@ use std::process::ExitCode;
 use clap::ArgMatches;
 use serde_json::{Map, Value, json};
 
+use crate::glue::detail::{DetailOpts, fetch_detail};
+use crate::glue::err::{
+    Failure, err_line_parts, error_code, fail_exit, ok_line,
+};
 use crate::glue::creds::load_creds;
-use crate::glue::err::{CliError, Failure, fail_exit};
-use crate::glue::grpc::{SearchOpts, grpc_search, grpc_view, is_blocked_failure, jitter_sleep, search_collect};
-use crate::glue::http::{FetchSpec, fetch_json, view};
-
-/// 契约信封版本（MERGE-HOOK：并入 A 的 `glue::err` 后改用其常量）。
-pub const SCHEMA_V2: &str = "bilibili_cli.v2";
-
-/// 成功信封：`{"ok":true,"schema":…,"data":{…}}`。
-/// MERGE-HOOK(任务 A)：换成 `glue::err::ok_line`。
-pub fn ok_line(data: Value) -> String {
-    let mut env = Map::new();
-    env.insert("ok".into(), json!(true));
-    env.insert("schema".into(), json!(SCHEMA_V2));
-    env.insert("data".into(), data);
-    serde_json::to_string_pretty(&Value::Object(env)).unwrap_or_default()
-}
-
-/// 失败信封：`{"ok":false,"schema":…,"error":{"code":…,"message":…}}`。
-/// MERGE-HOOK(任务 A)：换成 `glue::err::err_line`。
-pub fn err_line(code: &str, message: &str) -> String {
-    let mut env = Map::new();
-    env.insert("ok".into(), json!(false));
-    env.insert("schema".into(), json!(SCHEMA_V2));
-    let mut e = Map::new();
-    e.insert("code".into(), json!(code));
-    e.insert("message".into(), json!(message));
-    env.insert("error".into(), Value::Object(e));
-    serde_json::to_string_pretty(&Value::Object(env)).unwrap_or_default()
-}
+use crate::glue::grpc::{
+    SearchOpts, grpc_search, is_blocked_failure, jitter_sleep, search_collect,
+};
 
 /// 失败收尾：默认（JSON）模式把错误也装进信封，`--text` 保持人类报错。
 /// `error.code` 用错误分层名（`blocked` / `interface` / `network` …），退出码与
@@ -48,7 +26,7 @@ fn json_error(f: Failure, text: bool) -> Result<u32, Failure> {
     }
     match f {
         Failure::Cli(e) => {
-            println!("{}", err_line(e.category, &e.summary));
+            println!("{}", err_line_parts(error_code(e.category), &e.summary));
             let code = match e.category {
                 "rights" => 7,
                 "auth" => 5,
@@ -82,9 +60,14 @@ pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
         users: matches.get_flag("users"),
         desc: matches.get_flag("desc"),
         text: matches.get_flag("text"),
-        full: matches.get_flag("full"),
+        // --full 与 --desc 同一个 id（cli.rs 里 --full 是 --desc 的别名），
+        // get_flag("full") 会 panic：clap 只认 id="desc"。
+        full: matches.get_flag("desc"),
         no_fill: matches.get_flag("no_fill"),
-        cursor: matches.get_one::<String>("cursor").cloned(),
+        // cli.rs 里 cursor 是 OsString（与 keyword 一致），按 String 读会 downcast panic。
+        cursor: matches
+            .get_one::<OsString>("cursor")
+            .map(|s| s.to_string_lossy().into_owned()),
     };
 
     match cmd_search(&args) {
@@ -107,8 +90,7 @@ struct SearchArgs {
 }
 
 fn cmd_doctor() -> Result<u32, Failure> {
-    use crate::glue::creds::load_creds;
-    use crate::glue::download::which;
+        use crate::glue::download::which;
     use crate::glue::err::report;
     use crate::glue::http::{nav_name, user_videos};
 
@@ -234,7 +216,7 @@ fn cmd_search(a: &SearchArgs) -> Result<u32, Failure> {
         }
         println!(
             "{}",
-            err_line("no_result", &format!("没有结果：{}", a.keyword))
+            err_line_parts("no_result", format!("没有结果：{}", a.keyword))
         );
         return Ok(4);
     }
@@ -359,10 +341,7 @@ fn shape_video(raw: &Value, detail: Option<&Value>, full: bool) -> Result<Value,
         out.insert("desc".into(), d.get("desc").cloned().unwrap_or(json!("")));
         out.insert("stats".into(), pick("stats"));
         out.insert("pages".into(), d.get("pages").cloned().unwrap_or(json!([])));
-        out.insert(
-            "subtitle_list".into(),
-            d.get("subtitle_list").cloned().unwrap_or(json!([])),
-        );
+        // 字幕不进 search（产品决策：要字幕走 `bcli sub`），--full 也不给。
     }
     Ok(Value::Object(out))
 }
@@ -423,170 +402,6 @@ impl DetailCache {
     }
 }
 
-// ── detail 基座 ──────────────────────────────────────────────────────────────
-//
-// MERGE-HOOK(任务 A)：`glue::detail::fetch_detail(bvid, &DetailOpts{..})` 合入后，
-// 删掉下面的 `DetailOpts` / `fetch_detail` / `detail_fixture` / `subtitle_list`，
-// 改为 `use crate::glue::detail::{DetailOpts, fetch_detail};`。
-// 契约：返回结构与 `info` 完全一致（同一个 detail 结构，搜索侧只挑字段，不自己拼）。
-
-/// 详情抓取开关。
-pub struct DetailOpts {
-    pub with_subs: bool,
-    pub with_channels: bool,
-}
-
-/// 最简本版 detail：REST `view` + 可选字幕清单。
-pub fn fetch_detail(bvid: &str, opts: &DetailOpts) -> Result<Value, Failure> {
-    if let Some(dir) = crate::glue::grpc::fixture_dir() {
-        return detail_fixture(&dir, bvid);
-    }
-    let d = view(bvid)?;
-    let aid = i64_of(&d, "aid");
-    let cid = i64_of(&d, "cid");
-    let pubdate = i64_of(&d, "pubdate");
-    let iso_s = parse::port::iso(pubdate).map_err(Failure::Raw)?;
-    let dur = i64_of(&d, "duration");
-    let owner = d.get("owner").cloned().unwrap_or(json!({}));
-    let stat = d.get("stat").cloned().unwrap_or(json!({}));
-    let num = |k: &str| {
-        stat.get(k)
-            .and_then(|v| v.as_i64())
-            .map(|v| json!(v))
-            .unwrap_or(json!(0))
-    };
-    let mut stats = Map::new();
-    stats.insert("play".into(), num("view"));
-    stats.insert("danmaku".into(), num("danmaku"));
-    stats.insert("reply".into(), num("reply"));
-    stats.insert("favorite".into(), num("favorite"));
-    stats.insert("coin".into(), num("coin"));
-    stats.insert("share".into(), num("share"));
-    stats.insert("like".into(), num("like"));
-    let pages: Vec<Value> = d
-        .get("pages")
-        .and_then(|p| p.as_array())
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|p| {
-            json!({
-                "page": p.get("page").cloned().unwrap_or(json!(null)),
-                "cid": p.get("cid").cloned().unwrap_or(json!(null)),
-                "title": p.get("part").cloned().unwrap_or(json!(null)),
-                "duration": p.get("duration").cloned().unwrap_or(json!(null)),
-            })
-        })
-        .collect();
-
-    let mut out = Map::new();
-    out.insert("id".into(), json!(bvid));
-    out.insert("aid".into(), json!(aid));
-    out.insert("cid".into(), json!(cid));
-    out.insert("title".into(), d.get("title").cloned().unwrap_or(json!(null)));
-    out.insert(
-        "url".into(),
-        json!(format!("https://www.bilibili.com/video/{bvid}")),
-    );
-    out.insert("cover".into(), d.get("pic").cloned().unwrap_or(json!(null)));
-    let mut author = Map::new();
-    author.insert("uid".into(), owner.get("mid").cloned().unwrap_or(json!(null)));
-    author.insert(
-        "name".into(),
-        owner.get("name").cloned().unwrap_or(json!(null)),
-    );
-    out.insert("author".into(), Value::Object(author));
-    out.insert("published_at".into(), json!(iso_s));
-    out.insert("published_date".into(), json!(&iso_s[..10]));
-    out.insert("pubdate".into(), json!(pubdate));
-    out.insert("duration_sec".into(), json!(dur));
-    out.insert(
-        "duration_text".into(),
-        json!(parse::port::fmt_dur(dur as f64).map_err(Failure::Raw)?),
-    );
-    out.insert("pages".into(), Value::Array(pages));
-    out.insert("stats".into(), Value::Object(stats));
-    out.insert("desc".into(), d.get("desc").cloned().unwrap_or(json!("")));
-    out.insert(
-        "subtitle_list".into(),
-        if opts.with_subs {
-            subtitle_list(bvid, cid)?
-        } else {
-            json!([])
-        },
-    );
-    if opts.with_channels {
-        out.insert("channels".into(), json!([]));
-    }
-    Ok(Value::Object(out))
-}
-
-/// 字幕清单（`x/player/wbi/v2`）。取不到不算错：返回空数组，`blocked` 仍然上抛。
-fn subtitle_list(bvid: &str, cid: i64) -> Result<Value, Failure> {
-    let creds = load_creds();
-    let cookie = creds
-        .get("cookie")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    let url = format!("https://api.bilibili.com/x/player/wbi/v2?bvid={bvid}&cid={cid}");
-    let mut spec = FetchSpec::new().channel("web");
-    if !cookie.is_empty() {
-        spec = spec.cookie(&cookie);
-    }
-    let j = match fetch_json(&url, &spec) {
-        Ok(j) => j,
-        Err(f) if is_blocked_failure(&f) => return Err(f),
-        Err(_) => return Ok(json!([])),
-    };
-    let subs = j
-        .get("data")
-        .and_then(|d| d.get("subtitle"))
-        .and_then(|s| s.get("subtitles"))
-        .and_then(|s| s.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let list: Vec<Value> = subs
-        .iter()
-        .map(|s| {
-            let raw = s
-                .get("subtitle_url")
-                .and_then(|u| u.as_str())
-                .unwrap_or_default();
-            json!({
-                "lan": s.get("lan").cloned().unwrap_or(json!("")),
-                "lan_doc": s.get("lan_doc").cloned().unwrap_or(json!("")),
-                "url": if raw.starts_with("//") {
-                    format!("https:{raw}")
-                } else {
-                    raw.to_string()
-                },
-            })
-        })
-        .collect();
-    Ok(Value::Array(list))
-}
-
-/// 离线 detail 夹具：`detail_<bvid>.json` 优先，其次 `detail.json`（形状基线用）。
-fn detail_fixture(dir: &std::path::Path, bvid: &str) -> Result<Value, Failure> {
-    for name in [format!("detail_{bvid}.json"), "detail.json".to_string()] {
-        let p = dir.join(&name);
-        if let Ok(text) = std::fs::read_to_string(&p) {
-            return serde_json::from_str(&text)
-                .map_err(|e| Failure::Raw(format!("夹具 {} 解析失败：{e}", p.display())));
-        }
-    }
-    Err(CliError::new(
-        "interface",
-        format!("离线夹具里没有 {bvid} 的 detail"),
-    )
-    .endpoint("fixtures/detail.json")
-    .into())
-}
-
-// ── `--text`：人类输出（逐字保持旧版）───────────────────────────────────────
-
-/// `--desc` 的简介/统计补数：走 `grpc_view`，串行 + 抖动；仅 `blocked` 上抛。
 fn fill_desc(items: &mut [Value]) -> Result<(), Failure> {
     let mut calls = 0usize;
     for one in items.iter_mut() {
@@ -598,11 +413,23 @@ fn fill_desc(items: &mut [Value]) -> Result<(), Failure> {
             jitter_sleep();
         }
         calls += 1;
-        match grpc_view(&bvid) {
+        // 字段与 `info` 同源（同一个 detail 结构）：--full / 补数不许自己拼。
+        match fetch_detail(&bvid, &DetailOpts::default()) {
             Ok(d) => {
                 if let Some(obj) = one.as_object_mut() {
-                    obj.insert("desc".into(), d.get("desc").cloned().unwrap_or(json!("")));
-                    obj.insert("stats".into(), d.get("stats").cloned().unwrap_or(json!(null)));
+                    for (k, v) in [
+                        ("aid", d.get("aid")),
+                        ("cover", d.get("cover")),
+                        ("desc", d.get("desc")),
+                        ("stats", d.get("stats")),
+                        ("duration_text", d.get("duration_text")),
+                        ("pubdate", d.get("pubdate")),
+                        ("pages", d.get("pages")),
+                    ] {
+                        if let Some(v) = v {
+                            obj.insert(k.into(), v.clone());
+                        }
+                    }
                     let cur = obj
                         .get("duration_sec")
                         .and_then(|v| v.as_i64())
@@ -701,6 +528,7 @@ fn render_text(
     }
     Ok(0)
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -810,13 +638,15 @@ mod tests {
                 "desc",
                 "stats",
                 "pages",
-                "subtitle_list"
             ]
         );
         // 与 detail 结构逐字段一致（不自己拼）
         assert_eq!(item["stats"], d["stats"]);
         assert_eq!(item["pages"], d["pages"]);
-        assert_eq!(item["subtitle_list"], d["subtitle_list"]);
+        assert!(
+            item.get("subtitle_list").is_none(),
+            "search 不出字幕字段：要字幕走 bcli sub"
+        );
         assert_eq!(item["aid"], d["aid"]);
         assert_eq!(item["duration_text"], json!("25:19"));
     }
@@ -851,7 +681,7 @@ mod tests {
         assert_eq!(ok["schema"], json!("bilibili_cli.v2"));
         assert_eq!(ok["data"]["count"], json!(0));
         let err: Value =
-            serde_json::from_str(&err_line("no_result", "没有结果：露营")).expect("err json");
+            serde_json::from_str(&err_line_parts("no_result", "没有结果：露营")).expect("err json");
         assert_eq!(err["ok"], json!(false));
         assert_eq!(err["error"]["code"], json!("no_result"));
     }
@@ -914,11 +744,11 @@ mod tests {
             "pages",
             "stats",
             "desc",
-            "subtitle_list",
         ] {
             assert!(d.get(k).is_some(), "detail 夹具缺 {k}");
         }
         let item = shape_video(&raw_video(), Some(&d), true).unwrap_or_else(|_| panic!("shape_video 失败"));
-        assert_eq!(keys(&item).len(), 15);
+        // 默认 7 键 + aid/cover/desc/stats/pages/duration_text/pubdate（subtitles 不进 search）
+        assert_eq!(keys(&item).len(), 14);
     }
 }

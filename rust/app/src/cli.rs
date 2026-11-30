@@ -89,7 +89,7 @@ pub fn command() -> Command {
                     Arg::new("cmd")
                         .required(true)
                         .num_args(1..)
-                        .allow_hyphen_values(true)
+                        // 不能 allow_hyphen_values：变长位置参数会把 `--lang all` 整段吃成 cmd。
                         .value_parser(value_parser!(OsString)),
                 )
                 .arg(
@@ -103,7 +103,6 @@ pub fn command() -> Command {
                 .arg(
                     Arg::new("lang")
                         .long("lang")
-                        .default_value("all")
                         .num_args(1)
                         .allow_hyphen_values(true)
                         .value_parser(value_parser!(OsString)),
@@ -160,46 +159,6 @@ pub fn command() -> Command {
                 )
                 // 默认就是 v2 JSON；--json 保留为无作用别名，--text 走人类可读输出。
                 .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
-                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
-        )
-        // ---- MERGE-HOOK：正式定义归 agent A（feat/contract）。若 A 已注册 sub，整体丢弃本提交。----
-        .subcommand(
-            Command::new("sub")
-                .disable_help_flag(true)
-                .infer_long_args(true)
-                .arg(
-                    Arg::new("cmd")
-                        .required(true)
-                        .num_args(1..)
-                        .value_parser(value_parser!(OsString)),
-                )
-                .arg(
-                    Arg::new("page")
-                        .long("page")
-                        .num_args(1)
-                        .value_parser(py_int_cli),
-                )
-                .arg(Arg::new("all").long("all").action(ArgAction::SetTrue))
-                .arg(
-                    Arg::new("lang")
-                        .long("lang")
-                        .num_args(1)
-                        .value_parser(value_parser!(OsString)),
-                )
-                .arg(
-                    Arg::new("format")
-                        .long("format")
-                        .default_value("srt")
-                        .value_parser(["srt", "txt", "json"]),
-                )
-                .arg(
-                    Arg::new("out")
-                        .short('o')
-                        .long("out")
-                        .num_args(1)
-                        .allow_hyphen_values(true)
-                        .value_parser(value_parser!(OsString)),
-                )
                 .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
         )
         .subcommand(

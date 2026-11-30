@@ -1,8 +1,1 @@
-{
-  "ok": false,
-  "schema": "bilibili_cli.v2",
-  "error": {
-    "code": "no_result",
-    "message": "没有结果：露营"
-  }
-}
+{"ok":false,"schema":"bilibili_cli.v2","error":{"code":"no_result","message":"没有结果：露营","hint":"换个关键词，或 --sort play 看热门"}}

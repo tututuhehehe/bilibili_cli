@@ -72,6 +72,8 @@ pub fn error_code(category: &str) -> &'static str {
         "not_found" => "not_found",
         "no_result" => "no_result",
         "no_subtitle" => "no_subtitle",
+        "no_page" => "no_page",
+        "invalid_target" => "invalid_target",
         "invalid_input" => "invalid_input",
         _ => "internal",
     }
@@ -88,6 +90,8 @@ pub fn error_hint(code: &str) -> &'static str {
         "not_found" => "核对 BV 号或链接；先 bcli search <关键词> 搜到再复制 bvid",
         "no_result" => "换个关键词，或 --sort play 看热门",
         "no_subtitle" => "这条没有可用字幕：换一条视频，或用 bcli info 看内容指标",
+        "no_page" => "用 --page 1 或 --all 看现有分P；分P 列表用 bcli info",
+        "invalid_target" => "核对 BV 号或链接；bcli search <关键词> 可以先搜到 bvid",
         "upstream_error" => "接口可能改版：稍后重试，持续出现请上报",
         "missing_dependency" => "先装缺少的命令（brew install ffmpeg qrencode）",
         _ => "重试一次；持续出现请上报",
@@ -99,7 +103,8 @@ pub fn error_hint(code: &str) -> &'static str {
 pub fn exit_code_of(category: &str) -> u8 {
     match error_code(category) {
         "invalid_input" => 2,
-        "no_result" | "no_subtitle" => 4,
+        "invalid_target" => 2,
+        "no_result" | "no_subtitle" | "no_page" => 4,
         "auth_required" => 5,
         "missing_dependency" => 6,
         "permission_denied" => 7,
@@ -128,6 +133,56 @@ pub fn err_line(e: &CliError) -> String {
             "message": e.summary,
             "hint": error_hint(code),
         },
+    }))
+    .unwrap_or_default()
+}
+
+/// 失败对象：`{code,message,hint}`（`items[].error` 与顶层 `error` 同一形状）。
+pub fn err_obj(e: &CliError) -> Value {
+    let code = error_code(e.category);
+    json!({
+        "code": code,
+        "message": e.summary,
+        "hint": error_hint(code),
+    })
+}
+
+/// 失败行（按契约码直接拼）：`{"ok":false,…,"error":{code,message,hint}}`。
+pub fn err_line_parts(code: &str, message: impl Into<String>) -> String {
+    serde_json::to_string(&json!({
+        "ok": false,
+        "schema": SCHEMA_V2,
+        "error": {
+            "code": code,
+            "message": message.into(),
+            "hint": error_hint(code),
+        },
+    }))
+    .unwrap_or_default()
+}
+
+/// `Failure` → 失败对象（`Die` 归 `invalid_target`：参数/目标不可解析）。
+pub fn error_obj_of(f: &Failure) -> Value {
+    match f {
+        Failure::Cli(e) => err_obj(e),
+        Failure::Die(msg) => json!({
+            "code": "invalid_target",
+            "message": msg,
+        }),
+        Failure::Raw(s) => json!({
+            "code": "internal",
+            "message": format!("未预期错误: {s}"),
+            "hint": error_hint("internal"),
+        }),
+    }
+}
+
+/// `Failure` → 失败行（任意 `Failure` 都能装信封）。
+pub fn err_line_any(f: &Failure) -> String {
+    serde_json::to_string(&json!({
+        "ok": false,
+        "schema": SCHEMA_V2,
+        "error": error_obj_of(f),
     }))
     .unwrap_or_default()
 }

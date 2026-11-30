@@ -225,15 +225,15 @@ pub const HELP_DETAIL_SUB: &str = r#"bcli sub <BV|链接...> [--page N] [--all] 
   <BV|链接...>  一个或多个视频（BV 号 / 视频链接），逐个串行取
   --page N      分P 序号，默认 1
   --all         取全部分P 的字幕（逐个串行 + 抖动，P 多时慢）
-  --lang CODE   语言代码，如 zh-CN / ai-zh / en-US；默认 all（所有可用语言）
+  --lang CODE   语言代码，如 zh-CN / ai-zh / en-US；默认中文优先，all 取全部语言
   --format      srt 字幕文件(默认) | txt 纯文本台词 | json 原始条目
-  -o DIR        输出目录，默认 ~/Documents/bilibili_content/<UP主>/
+  -o DIR        输出目录，默认每次调用新建的临时目录（路径在 JSON 的 items[].path 返回）
   --text        人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
   --json        无作用别名（默认已输出 JSON）
 
 不是所有视频都有字幕，没有时返回 no_subtitle（退出码 4）。
 字幕接口需要 cookie：先 bcli login，未登录只能拿到空列表。
-文件名形如 <BV>_P1_<lang>.srt；一条视频多语言时全部取回。
+文件名形如 <bvid>.p<page>.<lang>.srt；--lang all 时一条视频的多语言各一份。
 
 例：bcli sub BV1ocsd6jErz
     bcli sub BV1ocsd6jErz --format txt
@@ -252,10 +252,10 @@ optional arguments:
   -h, --help            show this help message and exit
   --page PAGE           分P 序号，默认 1
   --all                 取全部分P 的字幕
-  --lang LANG           语言代码（如 ai-zh / zh-CN / en-US），默认 all
+  --lang LANG           语言代码（如 ai-zh / zh-CN / en-US）；默认中文优先，all 取全部
   --format {srt,txt,json}
                         字幕产物格式，默认 srt
-  -o OUT, --out OUT     输出目录（默认 __BCLI_HOME__/Documents/bilibili_content）
+  -o OUT, --out OUT     输出目录（默认每次调用新建临时目录）
   --text                人类可读输出
   --json                无作用别名（默认已输出 JSON）
 "#;
@@ -331,28 +331,3 @@ pub const USAGE_HELP: &str = r#"usage: bilibili_cli help [-h] [topic]
 pub const TOP_USAGE: &str = r#"usage: bilibili_cli [-h] {login,list,search,info,sub,dl,doctor,help} ...
 "#;
 
-// ---- MERGE-HOOK：正式定义归 agent A（feat/contract）。若 A 已注册 sub，整体丢弃本提交。----
-pub const SUBHELP_SUB: &str = r#"usage: bilibili_cli sub [-h] [--page N] [--all] [--lang LANG]
-                        [--format {srt,txt,json}] [-o OUT] [--text]
-                        cmd [cmd ...]
-
-positional arguments:
-  cmd                   视频链接或 BV 号（可多条）
-
-optional arguments:
-  -h, --help            show this help message and exit
-  --page N              只导出该分P（默认第 1 个分P）
-  --all                 遍历全部分P
-  --lang LANG           语言码或 all（默认中文优先）
-  --format {srt,txt,json}
-                        导出格式（默认 srt）
-  -o OUT, --out OUT     输出目录（默认临时目录新建）
-  --text                人类可读输出
-"#;
-
-pub const USAGE_SUB: &str = r#"usage: bilibili_cli sub [-h] [--page N] [--all] [--lang LANG]
-                        [--format {srt,txt,json}] [-o OUT] [--text]
-                        cmd [cmd ...]
-"#;
-
-pub const HELP_DETAIL_SUB: &str = SUBHELP_SUB;

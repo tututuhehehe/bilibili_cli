@@ -20,7 +20,10 @@ use parse::port as parse_port;
 use serde_json::{Map, Value, json};
 
 use crate::glue::creds::load_creds;
-use crate::glue::err::{CliError, Failure, fail_exit, hint as category_hint};
+use crate::glue::err::{
+    CliError, Failure, err_line_any, error_code, error_obj_of as error_obj, fail_exit,
+    ok_line,
+};
 use crate::glue::http::{FetchSpec, fetch_json, view};
 use crate::glue::subtitle::{
     SubFile, export, has_subtitle_url, lang_of, no_subtitle, session_dir, subtitle_table,
@@ -34,65 +37,6 @@ pub fn run(matches: &ArgMatches) -> ExitCode {
     }
 }
 
-// ------------------------------------------------------------------ 契约信封
-//
-// MERGE-HOOK: 下面三个函数是基座（agent A，`feat/contract`）的最小本版：
-// `glue::err::ok_line` / `glue::err::err_line`。合并时整体替换为基座实现。
-
-const SCHEMA_V2: &str = "bilibili_cli.v2";
-
-fn ok_line(data: Value) -> Value {
-    let mut o = Map::new();
-    o.insert("ok".into(), json!(true));
-    o.insert("schema".into(), json!(SCHEMA_V2));
-    o.insert("data".into(), data);
-    Value::Object(o)
-}
-
-fn err_line(f: &Failure) -> Value {
-    let mut o = Map::new();
-    o.insert("ok".into(), json!(false));
-    o.insert("schema".into(), json!(SCHEMA_V2));
-    o.insert("error".into(), error_obj(f));
-    Value::Object(o)
-}
-
-/// `Failure` → `{"code","message"[,"hint"]}`（`items[].error` 与顶层 `error` 同一形状）。
-fn error_obj(f: &Failure) -> Value {
-    let (code, message) = match f {
-        Failure::Cli(e) => (code_of(e.category), e.summary.clone()),
-        Failure::Raw(s) => ("unknown".to_string(), s.clone()),
-        Failure::Die(s) => ("invalid_target".to_string(), s.clone()),
-    };
-    let mut o = Map::new();
-    o.insert("code".into(), json!(code));
-    o.insert("message".into(), json!(message));
-    if let Some(h) = hint_for(&code) {
-        o.insert("hint".into(), json!(h));
-    }
-    Value::Object(o)
-}
-
-/// 分类 → 契约错误码（`auth` 在字幕语境里的机器可读名是 `auth_required`）。
-fn code_of(category: &str) -> String {
-    match category {
-        "auth" => "auth_required".to_string(),
-        other => other.to_string(),
-    }
-}
-
-fn hint_for(code: &str) -> Option<&'static str> {
-    match code {
-        "auth_required" => Some("先执行 bcli login"),
-        "blocked" => Some("等几分钟再试，或减少一次提交的视频数"),
-        "no_subtitle" | "no_page" | "invalid_target" => None,
-        other => Some(category_hint(other)).filter(|h| !h.is_empty()),
-    }
-}
-
-fn print_line(v: &Value) {
-    println!("{}", serde_json::to_string(v).unwrap_or_default());
-}
 
 // ------------------------------------------------------------------ 参数
 
@@ -309,7 +253,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
             "auth",
             "字幕接口需要登录态：当前没有 cookie",
         ));
-        print_line(&err_line(&f));
+        println!("{}", err_line_any(&f));
         return Ok(5);
     }
 
@@ -340,7 +284,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
             Ok(v) => v,
             Err(f) => {
                 if let Some(exit) = absorb(&f, raw, &mut items) {
-                    print_line(&err_line(&f));
+                    println!("{}", err_line_any(&f));
                     return Ok(exit);
                 }
                 continue;
@@ -354,7 +298,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
                     format!("该视频没有第 {n} 个分P"),
                 ));
                 if let Some(exit) = absorb(&f, &bvid, &mut items) {
-                    print_line(&err_line(&f));
+                    println!("{}", err_line_any(&f));
                     return Ok(exit);
                 }
                 continue;
@@ -366,7 +310,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
                 Ok(t) => t,
                 Err(f) => {
                     if let Some(exit) = absorb(&f, &bvid, &mut items) {
-                        print_line(&err_line(&f));
+                        println!("{}", err_line_any(&f));
                         return Ok(exit);
                     }
                     continue 'pages;
@@ -376,7 +320,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
             if picked.is_empty() {
                 let f = no_subtitle();
                 if let Some(exit) = absorb(&f, &bvid, &mut items) {
-                    print_line(&err_line(&f));
+                    println!("{}", err_line_any(&f));
                     return Ok(exit);
                 }
                 continue 'pages;
@@ -387,7 +331,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
                     Ok(sf) => items.push(sub_item(&sf)),
                     Err(f) => {
                         if let Some(exit) = absorb(&f, &bvid, &mut items) {
-                            print_line(&err_line(&f));
+                            println!("{}", err_line_any(&f));
                             return Ok(exit);
                         }
                     }
@@ -401,7 +345,7 @@ fn cmd_sub(m: &ArgMatches) -> Result<u8, Failure> {
 
 /// 吸收一次失败：风控类 → 返回中止码（停整个命令，不重试）；其余 → 记为一条失败项。
 fn absorb(f: &Failure, bvid: &str, items: &mut Vec<Value>) -> Option<u8> {
-    if code_of(category_of(f)) == "blocked" {
+    if error_code(category_of(f)) == "blocked" {
         return Some(3);
     }
     items.push(err_item(bvid, f));
@@ -485,7 +429,7 @@ fn finish(items: Vec<Value>, text: bool) -> Result<u8, Failure> {
     }
     let data = json!({"count": count, "failed": failed, "items": items});
     if success > 0 {
-        print_line(&ok_line(data));
+        println!("{}", ok_line(data));
     } else {
         let err = items
             .first()
@@ -493,10 +437,10 @@ fn finish(items: Vec<Value>, text: bool) -> Result<u8, Failure> {
             .unwrap_or_else(|| json!({"code": "unknown", "message": "字幕导出失败"}));
         let mut o = Map::new();
         o.insert("ok".into(), json!(false));
-        o.insert("schema".into(), json!(SCHEMA_V2));
+        o.insert("schema".into(), json!(crate::glue::err::SCHEMA_V2));
         o.insert("error".into(), err);
         o.insert("data".into(), data);
-        print_line(&Value::Object(o));
+        println!("{}", serde_json::to_string(&Value::Object(o)).unwrap_or_default());
     }
     Ok(exit)
 }
@@ -585,7 +529,10 @@ mod tests {
         let no_sub = error_obj(&no_subtitle());
         assert_eq!(no_sub["code"], json!("no_subtitle"));
         assert_eq!(no_sub["message"], json!("该视频没有可用字幕"));
-        assert!(no_sub.get("hint").is_none());
+        assert_eq!(
+            no_sub["hint"],
+            json!("这条没有可用字幕：换一条视频，或用 bcli info 看内容指标")
+        );
 
         let auth = error_obj(&Failure::Cli(CliError::new("auth", "需要登录")));
         assert_eq!(auth["code"], json!("auth_required"));
@@ -595,7 +542,7 @@ mod tests {
         assert_eq!(blocked["code"], json!("blocked"));
         assert_eq!(
             blocked["hint"],
-            json!("等几分钟再试，或减少一次提交的视频数")
+            json!("等几分钟再试，或减少 -n")
         );
     }
 
@@ -621,7 +568,7 @@ mod tests {
         let mut items: Vec<Value> = Vec::new();
         assert_eq!(absorb(&f, "BV1xx", &mut items), None);
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["error"]["code"], json!("network"));
+        assert_eq!(items[0]["error"]["code"], json!("network_error"));
     }
 
     #[test]

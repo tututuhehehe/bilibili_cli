@@ -9,9 +9,9 @@ optional arguments:
   -h, --help            show this help message and exit
   --page PAGE           分P 序号，默认 1
   --all                 取全部分P 的字幕
-  --lang LANG           语言代码（如 ai-zh / zh-CN / en-US），默认 all
+  --lang LANG           语言代码（如 ai-zh / zh-CN / en-US）；默认中文优先，all 取全部
   --format {srt,txt,json}
                         字幕产物格式，默认 srt
-  -o OUT, --out OUT     输出目录（默认 [..]/Documents/bilibili_content）
+  -o OUT, --out OUT     输出目录（默认每次调用新建临时目录）
   --text                人类可读输出
   --json                无作用别名（默认已输出 JSON）

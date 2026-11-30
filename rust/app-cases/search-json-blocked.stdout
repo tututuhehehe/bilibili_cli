@@ -1,8 +1,1 @@
-{
-  "ok": false,
-  "schema": "bilibili_cli.v2",
-  "error": {
-    "code": "blocked",
-    "message": "返回的是网页拦截页而不是 gRPC 帧"
-  }
-}
+{"ok":false,"schema":"bilibili_cli.v2","error":{"code":"blocked","message":"返回的是网页拦截页而不是 gRPC 帧","hint":"等几分钟再试，或减少 -n"}}

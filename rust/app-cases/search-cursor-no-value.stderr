@@ -1,5 +1,6 @@
 usage: bilibili_cli search [-h] [-n LIMIT]
                            [--sort {totalrank,play,new,dm,stow}] [--users]
-                           [--desc] [--json]
+                           [--full] [--cursor CURSOR] [--no-fill] [--text]
+                           [--json]
                            keyword
 bilibili_cli search: error: argument --cursor: expected one argument
