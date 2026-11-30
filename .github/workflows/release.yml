@@ -27,8 +27,8 @@ env:
 jobs:
   gate:
     name: gate（fmt / clippy / test）
-    # macos-14 是 arm64 runner：gate 和产物同架构，避免"测的不是发布的那个"
-    runs-on: macos-14
+    # macos-15 是 arm64 runner（macos-14 在本账号下拿不到 runner，会直接 cancelled）：gate 和产物同架构，避免"测的不是发布的那个"
+    runs-on: macos-15
     if: ${{ !inputs.skip_gate }}
     defaults:
       run:
@@ -60,7 +60,7 @@ jobs:
 
   release:
     name: build + release + tap
-    runs-on: macos-14
+    runs-on: macos-15
     needs: [gate]
     # gate 被跳过（workflow_dispatch + skip_gate）时也要能跑
     if: ${{ always() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
