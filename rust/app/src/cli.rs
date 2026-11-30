@@ -45,7 +45,7 @@ pub fn command() -> Command {
                     Arg::new("limit")
                         .short('n')
                         .long("limit")
-                        .default_value("20")
+                        .default_value("10")
                         .allow_hyphen_values(true)
                         .value_parser(py_int_cli),
                 )
@@ -57,7 +57,9 @@ pub fn command() -> Command {
                 )
                 .arg(Arg::new("users").long("users").action(ArgAction::SetTrue))
                 .arg(Arg::new("desc").long("desc").action(ArgAction::SetTrue))
-                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
+                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
+                // MERGE-HOOK(任务 A)：search 新增 flag，与 A 的 cli.rs 合并去重。
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
         )
         .subcommand(
             Command::new("list")

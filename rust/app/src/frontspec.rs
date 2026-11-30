@@ -145,6 +145,13 @@ const CMDS: &[Cmd] = &[
                 kind: Kind::Flag,
                 err_name: "--json",
             },
+            // MERGE-HOOK(任务 A)：search 新增 flag（与 cli.rs 同步，否则 frontspec 会先报 unrecognized）。
+            Opt {
+                long: "text",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--text",
+            },
         ],
     },
     Cmd {
