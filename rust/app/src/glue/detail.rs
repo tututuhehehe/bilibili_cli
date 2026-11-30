@@ -129,7 +129,34 @@ fn with_retry<T>(mut f: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure
 /// bvid / aid / cid / title / url / author{mid,name} / published_at /
 /// duration_sec / duration_text / desc / cover / stats{…} / pages[] /
 /// subtitle_list[]（with_subs） / entitlement{…}（with_channels） / channels[]（with_channels）。
+/// 离线夹具：`BCLI_FIXTURE_DIR` 下 `detail_<bvid>.json` 或 `detail.json`。
+/// 只服务 trycmd 基线（replay 没有网络），生产路径不设这个环境变量。
+fn detail_fixture(bvid: &str) -> Option<Result<Value, Failure>> {
+    // 与 gRPC 侧同一套夹具解析（replay 的 fs.sandbox 下 CWD 不可靠，按可执行文件位置回溯）。
+    let dir = crate::glue::grpc::fixture_dir()?;
+    let dir = dir.as_path();
+    for name in [format!("detail_{bvid}.json"), "detail.json".to_string()] {
+        let p = dir.join(&name);
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            return Some(
+                serde_json::from_str(&text)
+                    .map_err(|e| Failure::Raw(format!("夹具 {} 解析失败：{e}", p.display()))),
+            );
+        }
+    }
+    // 夹具目录存在但没这一条：**不许回落网络**，否则基线会跟着线上播放量漂。
+    Some(Err(CliError::new(
+        "interface",
+        format!("离线夹具里没有 {bvid} 的 detail"),
+    )
+    .endpoint("fixtures/detail")
+    .into()))
+}
+
 pub fn fetch_detail(bvid: &str, opts: &DetailOpts) -> Result<Value, Failure> {
+    if let Some(got) = detail_fixture(bvid) {
+        return got;
+    }
     let key = format!("detail|{bvid}|{}|{}", opts.with_subs, opts.with_channels);
     memo(&key, || build_detail(bvid, opts))
 }

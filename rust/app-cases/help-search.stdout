@@ -5,7 +5,7 @@ bcli search <关键词> [-n 10] [--sort X] [--users] [--full] [--cursor TOKEN] [
   --users   搜 UP 主（返回 mid / 粉丝 / 投稿 / 等级 / 认证 / 签名）
   --full    补详情字段：desc / stats{play,danmaku,reply,favorite,coin,share,like}
             / cover / 分P（每条多一次请求，慢；--desc 是它的旧别名）
-  --cursor  从上一次返回的 cursor 接着拿下一页，省一次翻页请求
+  --cursor  从上一次返回的 next 接着拿下一页（分页游标，页粒度）
   --no-fill 关掉自动翻页补齐：只返回这一页的原始结果（-n 大于 20 时最有用）
   --text    人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
   --json    无作用别名（默认已输出 JSON）
@@ -15,10 +15,12 @@ bcli search <关键词> [-n 10] [--sort X] [--users] [--full] [--cursor TOKEN] [
 通道：B 站 App 的 gRPC 接口（bilibili.polymer.app.search.v1），
       不需要登录、不需要 cookie、不碰浏览器，实测连打不触发风控。
 
-字段：视频 → bvid / aid / title / author / mid / play / danmaku
-                duration_text / duration_sec / pubdate / published_at / url
-      UP 主 → mid / name / fans / archives / level / sign / official / url
-      --full 追加 → desc / cover / stats{play,danmaku,reply,favorite,coin,share,like}
+字段：视频（默认 7 键）→ bvid / title / url / author{mid,name} / play / duration_sec
+                         / published_at
+      UP 主（默认 4 键）→ mid / name / url / fans
+      --full 追加 → aid / cover / desc / duration_text / pubdate / pages[]{page,cid,title,duration}
+                     / stats{play,danmaku,reply,favorite,coin,share,like}
+      字幕 → 任何情况下都不在 search 里返回，用 bcli sub
 
 例：bcli search "露营 装备" -n 5
     bcli search "露营" --sort new --text
