@@ -69,8 +69,8 @@ fn jitter_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 空 `subtitle_url` 的串行重取次数上限（见 `subtitle_table`）。
-const EMPTY_URL_RETRY: usize = 1;
+/// 空 `subtitle_url` 的串行重取次数上限（见 `needs_retry`）：与网络类重试同预算。
+const EMPTY_URL_RETRY: usize = 2;
 
 /// 仅网络类错误（连接 / TLS / 超时 / 空响应 / 5xx）可重试；风控与参数类一律不重试。
 fn retryable(f: &Failure) -> bool {
@@ -111,8 +111,8 @@ pub fn no_subtitle() -> Failure {
 /// （`units/sub.rs` 按 `bvid@cid` 复用同一份表）。
 ///
 /// 实测：同一视频约 1/4 次请求会返回「有条目但 `subtitle_url` 为空」（B 站签名瞬时抖动）。
-/// 这属于瞬时空响应而非风控，串行再取一次即可（仍走 300~800ms 闸门，并发恒 1）；
-/// 真的没有字幕时 B 站返回空数组，不重取。
+/// 这属于瞬时空响应而非风控，串行再取（≤2 次，仍走 300~800ms 闸门，并发恒 1）；
+/// 真的没有字幕时 B 站返回空数组、字幕被锁时 `is_lock=true` 且长期无 url —— 这两种都不重取。
 pub fn subtitle_table(bvid: &str, cid: i64, creds: &Value) -> Result<Vec<Value>, Failure> {
     let cookie = sign::port::cookie_header(creds.clone()).map_err(Failure::Raw)?;
     let referer = video_url(bvid);
@@ -128,12 +128,23 @@ pub fn subtitle_table(bvid: &str, cid: i64, creds: &Value) -> Result<Vec<Value>,
             fetch_json(&url, &spec)
         })?;
         let subs = subtitles_of(&j);
-        let dangling = !subs.is_empty() && !subs.iter().any(has_subtitle_url);
-        if !dangling || extra >= EMPTY_URL_RETRY {
+        if !needs_retry(&subs) || extra >= EMPTY_URL_RETRY {
             return Ok(subs);
         }
         extra += 1;
     }
+}
+
+/// 表非空、一条可用 url 都没有、且不是「字幕被锁」→ 视为瞬时空响应，值得串行重取。
+fn needs_retry(entries: &[Value]) -> bool {
+    if entries.is_empty() || entries.iter().any(has_subtitle_url) {
+        return false;
+    }
+    !entries.iter().all(|e| {
+        e.get("is_lock")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false)
+    })
 }
 
 fn subtitles_of(j: &Value) -> Vec<Value> {
@@ -354,6 +365,20 @@ mod tests {
         );
         assert!(subtitle_url(&json!({"subtitle_url": ""})).is_none());
         assert!(!has_subtitle_url(&json!({})));
+    }
+
+    #[test]
+    fn dangling_entries_retry_but_locked_or_empty_do_not() {
+        // 有条目、无 url、未锁 → 瞬时抖动，重取
+        assert!(needs_retry(&[json!({"lan": "ai-zh", "subtitle_url": ""})]));
+        // 有可用 url → 不需要
+        assert!(!needs_retry(&[json!({"lan": "zh-CN", "subtitle_url": "//x/y.json"})]));
+        // 真无字幕（空表）→ 不需要
+        assert!(!needs_retry(&[]));
+        // 字幕被锁（长期无 url）→ 不需要，省一次请求
+        assert!(!needs_retry(&[
+            json!({"lan": "zh-CN", "subtitle_url": "", "is_lock": true})
+        ]));
     }
 
     #[test]
