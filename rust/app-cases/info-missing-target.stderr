@@ -1,2 +1,2 @@
-usage: bilibili_cli info [-h] [--json] target
+usage: bilibili_cli info [-h] [--json] [--text] target
 bilibili_cli info: error: the following arguments are required: target

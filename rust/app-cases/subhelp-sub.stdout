@@ -1,0 +1,17 @@
+usage: bilibili_cli sub [-h] [--page PAGE] [--all] [--lang LANG]
+                        [--format {srt,txt,json}] [-o OUT] [--text] [--json]
+                        cmd [cmd ...]
+
+positional arguments:
+  cmd                   BV 号或视频链接，可给多个
+
+optional arguments:
+  -h, --help            show this help message and exit
+  --page PAGE           分P 序号，默认 1
+  --all                 取全部分P 的字幕
+  --lang LANG           语言代码（如 ai-zh / zh-CN / en-US），默认 all
+  --format {srt,txt,json}
+                        字幕产物格式，默认 srt
+  -o OUT, --out OUT     输出目录（默认 [..]/Documents/bilibili_content）
+  --text                人类可读输出
+  --json                无作用别名（默认已输出 JSON）

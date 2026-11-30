@@ -1,8 +1,9 @@
-usage: bilibili_cli info [-h] [--json] target
+usage: bilibili_cli info [-h] [--json] [--text] target
 
 positional arguments:
   target
 
 optional arguments:
   -h, --help  show this help message and exit
-  --json
+  --json      无作用别名（默认已输出 JSON）
+  --text      人类可读输出（标题 / 分P / 权益 / 通道）

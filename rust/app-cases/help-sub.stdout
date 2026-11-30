@@ -1,0 +1,21 @@
+bcli sub <BV|链接...> [--page N] [--all] [--lang CODE|all] [--format srt|txt|json] [-o DIR] [--text]
+
+用途：把视频字幕（含 AI 字幕）取下来 —— 读内容、做笔记、喂给 agent 的第一步。
+
+  <BV|链接...>  一个或多个视频（BV 号 / 视频链接），逐个串行取
+  --page N      分P 序号，默认 1
+  --all         取全部分P 的字幕（逐个串行 + 抖动，P 多时慢）
+  --lang CODE   语言代码，如 zh-CN / ai-zh / en-US；默认 all（所有可用语言）
+  --format      srt 字幕文件(默认) | txt 纯文本台词 | json 原始条目
+  -o DIR        输出目录，默认 ~/Documents/bilibili_content/<UP主>/
+  --text        人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
+  --json        无作用别名（默认已输出 JSON）
+
+不是所有视频都有字幕，没有时返回 no_subtitle（退出码 4）。
+字幕接口需要 cookie：先 bcli login，未登录只能拿到空列表。
+文件名形如 <BV>_P1_<lang>.srt；一条视频多语言时全部取回。
+
+例：bcli sub BV1ocsd6jErz
+    bcli sub BV1ocsd6jErz --format txt
+    bcli sub BV1ocsd6jErz BV1GJ411x7h7 --lang ai-zh -o /tmp/subs
+    bcli sub BV1ocsd6jErz --all --format srt

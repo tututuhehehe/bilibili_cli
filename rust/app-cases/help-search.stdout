@@ -1,10 +1,16 @@
-bcli search <关键词> [-n 20] [--sort X] [--users] [--desc] [--json]
+bcli search <关键词> [-n 10] [--sort X] [--users] [--full] [--cursor TOKEN] [--no-fill] [--text] [--json]
 
-  -n        条数，默认 20，上限 100（gRPC 每页 20，自动翻页）
+  -n        条数，默认 10，上限 100（gRPC 每页 20，自动翻页）
   --sort    totalrank 综合(默认) | play 最多播放 | new 最新 | dm 最多弹幕 | stow 最多收藏
   --users   搜 UP 主（返回 mid / 粉丝 / 投稿 / 等级 / 认证 / 签名）
-  --desc    补每条简介 + 收藏/点赞/投币（每条多一次请求，约 +130ms）
-  --json    schema: bilibili_cli.v1，type=search
+  --full    补详情字段：desc / stats{play,danmaku,reply,favorite,coin,share,like}
+            / cover / 分P（每条多一次请求，慢；--desc 是它的旧别名）
+  --cursor  从上一次返回的 cursor 接着拿下一页，省一次翻页请求
+  --no-fill 关掉自动翻页补齐：只返回这一页的原始结果（-n 大于 20 时最有用）
+  --text    人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
+  --json    无作用别名（默认已输出 JSON）
+
+字幕不在 search 里返回，要看视频内容用 bcli sub <BV>。
 
 通道：B 站 App 的 gRPC 接口（bilibili.polymer.app.search.v1），
       不需要登录、不需要 cookie、不碰浏览器，实测连打不触发风控。
@@ -12,9 +18,10 @@ bcli search <关键词> [-n 20] [--sort X] [--users] [--desc] [--json]
 字段：视频 → bvid / aid / title / author / mid / play / danmaku
                 duration_text / duration_sec / pubdate / published_at / url
       UP 主 → mid / name / fans / archives / level / sign / official / url
-      --desc 追加 → desc（作者简介）/ stats{play,danmaku,reply,favorite,coin,share,like}
+      --full 追加 → desc / cover / stats{play,danmaku,reply,favorite,coin,share,like}
 
 例：bcli search "露营 装备" -n 5
-    bcli search "露营" --sort new --json
+    bcli search "露营" --sort new --text
     bcli search "影视飓风" --users
-    bcli search "露营" -n 3 --desc          # 带简介，适合直接看要不要点开
+    bcli search "露营" -n 3 --full          # 带详情，判断要不要点开
+    bcli search "露营" -n 40 --cursor <token> --no-fill

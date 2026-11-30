@@ -1,6 +1,7 @@
 usage: bilibili_cli search [-h] [-n LIMIT]
                            [--sort {totalrank,play,new,dm,stow}] [--users]
-                           [--desc] [--json]
+                           [--full] [--cursor CURSOR] [--no-fill] [--text]
+                           [--json]
                            keyword
 
 positional arguments:
@@ -9,10 +10,13 @@ positional arguments:
 optional arguments:
   -h, --help            show this help message and exit
   -n LIMIT, --limit LIMIT
-                        条数，默认 20，上限 100
+                        条数，默认 10，上限 100
   --sort {totalrank,play,new,dm,stow}
                         totalrank 综合(默认) / play 最多播放 / new 最新 / dm 弹幕 / stow
                         收藏
   --users               搜 UP 主而不是视频
-  --desc                补每条简介与收藏/点赞/投币（每条多一次请求，约 +130ms）
-  --json
+  --full                补详情字段（desc / stats / cover / 分P），每条多一次请求
+  --cursor CURSOR       接着上一次的 cursor 取下一页
+  --no-fill             不自动翻页补齐 -n，只返回这一页
+  --text                人类可读输出
+  --json                无作用别名（默认已输出 JSON）
