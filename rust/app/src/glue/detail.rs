@@ -130,10 +130,7 @@ fn with_retry<T>(mut f: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure
 /// duration_sec / duration_text / desc / cover / stats{…} / pages[] /
 /// subtitle_list[]（with_subs） / entitlement{…}（with_channels） / channels[]（with_channels）。
 pub fn fetch_detail(bvid: &str, opts: &DetailOpts) -> Result<Value, Failure> {
-    let key = format!(
-        "detail|{bvid}|{}|{}",
-        opts.with_subs, opts.with_channels
-    );
+    let key = format!("detail|{bvid}|{}|{}", opts.with_subs, opts.with_channels);
     memo(&key, || build_detail(bvid, opts))
 }
 
@@ -187,7 +184,10 @@ fn build_detail(bvid: &str, opts: &DetailOpts) -> Result<Value, Failure> {
         json!(format!("https://www.bilibili.com/video/{bvid}")),
     );
     let mut author = Map::new();
-    author.insert("mid".into(), owner.get("mid").cloned().unwrap_or(Value::Null));
+    author.insert(
+        "mid".into(),
+        owner.get("mid").cloned().unwrap_or(Value::Null),
+    );
     author.insert(
         "name".into(),
         owner.get("name").cloned().unwrap_or(Value::Null),
@@ -199,10 +199,7 @@ fn build_detail(bvid: &str, opts: &DetailOpts) -> Result<Value, Failure> {
         "duration_text".into(),
         json!(parse_port::fmt_dur(dur as f64).map_err(Failure::Raw)?),
     );
-    out.insert(
-        "desc".into(),
-        d.get("desc").cloned().unwrap_or(json!("")),
-    );
+    out.insert("desc".into(), d.get("desc").cloned().unwrap_or(json!("")));
     out.insert("cover".into(), d.get("pic").cloned().unwrap_or(json!("")));
 
     // stats：REST view 的 stat 键名是 view，对外统一叫 play。
@@ -239,7 +236,10 @@ fn build_detail(bvid: &str, opts: &DetailOpts) -> Result<Value, Failure> {
     out.insert("pages".into(), Value::Array(pages));
 
     if opts.with_subs {
-        out.insert("subtitle_list".into(), Value::Array(subtitle_list(bvid, cid)));
+        out.insert(
+            "subtitle_list".into(),
+            Value::Array(subtitle_list(bvid, cid)),
+        );
     }
     if opts.with_channels {
         let (ent, channels) = entitlement_and_channels(&d, bvid)?;

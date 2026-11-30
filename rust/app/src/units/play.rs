@@ -98,10 +98,7 @@ fn print_detail_text(d: &Value) -> Result<(), Failure> {
     let title = s_of(d, "title");
     let bvid = s_of(d, "bvid");
     let author = d.get("author").cloned().unwrap_or(json!({}));
-    let author_name = author
-        .get("name")
-        .and_then(|x| x.as_str())
-        .unwrap_or("");
+    let author_name = author.get("name").and_then(|x| x.as_str()).unwrap_or("");
     let iso_s = s_of(d, "published_at");
     let date = iso_s.get(..10).unwrap_or(&iso_s);
     let duration_text = s_of(d, "duration_text");
