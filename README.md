@@ -253,7 +253,7 @@ entitlement{…, my_access{state,text,best_quality,via}}, channels[{channel,ok,m
 
 ```
 rust/app                       前门二进制（clap + frontspec + glue + units）
-rust/{proto,parse,play,sign}   纯单元库（各含 cargo 测试与测试数据）
+rust/{proto,parse,play,sign}   纯单元库（proto/sign 有单测；parse/play 暂无，由 replay 基线间接覆盖）
 rust/app-cases/                174 条离线回归基线（trycmd 格式）
 ```
 
