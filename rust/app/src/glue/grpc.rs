@@ -455,6 +455,10 @@ pub fn search_page(o: &SearchOpts<'_>, cursor: &str) -> Result<SearchPage, Failu
 }
 
 /// 串行翻页到 `want` 条；`o.cursor` 给定则从该游标续页（不做总条数累加）。
+///
+/// 游标粒度是**页**（服务端每页 20 条），不是条：`-n 3` 只出 3 条，但 `next`
+/// 指向的是第 21 条起的那一页（`-n` 小于一页时中间那 17 条不会被 `--cursor` 接上）。
+/// 这是服务端 pagination 只给“下一页游标”决定的；要逐条续读就按 20 的倍数取。
 pub fn search_collect(o: &SearchOpts<'_>, want: usize) -> Result<SearchPage, Failure> {
     let mut out: Vec<Value> = Vec::new();
     let mut cursor = o.cursor.unwrap_or_default().to_string();
