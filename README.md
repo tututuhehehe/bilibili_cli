@@ -1,47 +1,22 @@
 # bcli（bilibili_cli）
 
-B 站取用工具：**搜 → 登录 → 列投稿 → 看详情 → 下载**。纯 Rust 单二进制。
+B 站取用工具：**搜 → 登录 → 列投稿 → 看详情 → 取字幕 → 下载**。纯 Rust 单二进制。
 
 ```
-bcli                            # 本工具（Rust 二进制）
+bcli                            # 本工具（Rust 二进制，~1.7MB）
 ~/.bilibili_cli/creds.json      # 登录态（600）
-~/Documents/bilibili_content/   # 下载产物
-（Python 原版在 git 分支 legacy-python，main 仅 Rust）
+~/Documents/bilibili_content/   # 下载产物（字幕默认落临时目录）
 ```
 
----
-
-## 它做什么 / 不做什么
-
-| 做 | 不做 |
-|---|---|
-| 扫码登录（网页 / TV） | 订阅、轮询、last_seen 状态记录 |
-| 列某 UP 主近 N 条投稿 | 番剧 / 影视（PGC）支持 |
-| 单视频详情：分P、权益、通道可用性 | web 播放通道 |
-| 下载视频或音频（app → tv 降级，**≥32MB 自动分段并行**） | 任何绕过大会员 / 充电付费墙的手段 |
-
-**订阅编排属于调用方**（个人助理插件 / agent）：本工具只提供事实源（`list --json`、`info --json`）。
-
----
-
-## 优势
-
-> **定位：面向 agent 的 B 站取用事实源 + 极速单二进制下载器。**
-
-| 支柱 | 实测 |
-|---|---|
-| **Rust 轻量** | 1.7MB 单文件二进制，动态链接仅 `libSystem`，直接依赖只有 clap 与 serde_json；复用系统 curl / ffmpeg |
-| **agent 友好** | 可机器依赖的行为契约：`--json` schema 只增不删（`bilibili_cli.v1`）、语义退出码（0/2/3/4/5/6/7）、错误五层归因、`doctor` 自检、156 条 trycmd 行为基线（开发决策全程留痕于 git 历史） |
-| **极速下载** | CDN 压速场景实测 9.3×（176.7MB：89.3s → 9.6s）；分段与单流产物 md5 逐字节一致；断点续传；半成品必删 |
-| **功能全面** | 搜索 / 登录 / 列表 / 详情 / 下载 / 自检，字幕、封面、`.info.json` 元数据 |
-| 风控友好 | 匿名 gRPC 搜索、app 签名接口、下载流 UA 纪律——全部实测验证并记录在本文 |
-| 本地优先 | 无守护进程、无状态、登录态文件 600 权限，可任意 cron / agent 编排 |
+- **默认输出 JSON**（`bilibili_cli.v2` 契约信封），人类可读输出加 `--text`。
+- **无守护进程、无状态**：登录态一个文件，其余全是纯函数式调用，可任意 cron / agent 编排。
+- **字幕是独立能力**：`bcli sub` 取 SRT/TXT/JSON，专门服务"让 AI 读视频内容"这条链。
 
 ---
 
 ## 安装
 
-**Homebrew（macOS / Apple Silicon）**：
+**Homebrew（macOS / Apple Silicon）**
 
 ```bash
 brew tap tututuhehehe/bcli
@@ -49,11 +24,10 @@ brew trust tututuhehehe/bcli     # 个人 tap 的标准信任步骤
 brew install bcli
 ```
 
-> Apple Silicon 走 release 预编译二进制（726KB，秒装，无需 Rust 工具链）；
-> Intel Mac / Linux 自动落源码构建路径（`brew install --build-from-source bcli`）。
-> `ffmpeg` 与 `qrencode` 可选：`brew install ffmpeg qrencode`。
+> Apple Silicon 走 release 预编译二进制；Intel Mac / Linux 自动落源码构建路径
+> （`brew install --build-from-source bcli`）。
 
-**手动构建**：
+**手动构建**
 
 ```bash
 git clone https://github.com/tututuhehehe/bilibili_cli && cd bilibili_cli
@@ -61,159 +35,224 @@ cd rust/app && cargo build --release
 # 产物 rust/app/target/release/bcli；或直接用仓库根的 bcli 启动脚本
 ```
 
-外部运行时依赖：系统 `curl`（macOS 自带）、`ffmpeg`（`brew install ffmpeg`，仅视频合需要；纯音频不需要）、可选 `qrencode`（终端二维码，缺失时登录会打印链接）。
+运行时依赖：系统 `curl`（macOS 自带）、`ffmpeg`（合并音视频、下载视频时需要）、可选 `qrencode`（终端二维码）。
+**不依赖 Python / Node 运行时。**
 
 ---
 
-## 构建与依赖
+## 30 秒上手
 
 ```bash
-brew install ffmpeg qrencode    # ffmpeg 合并必需；qrencode 终端二维码（可选）
-cd rust/app && cargo build --release
-# 产物：rust/app/target/release/bcli；bcli 启动脚本优先执行它
+bcli search "露营 装备"              # 搜视频（默认 10 条，JSON）
+bcli search "露营" --full            # 要详情：简介 / 完整统计 / 分P
+bcli info BV1GJ411x7h7               # 单条详情（与 --full 同一套字段）
+bcli login                           # 网页扫码（决定 1080P / 字幕）
+bcli sub BV1GJ411x7h7                # 取字幕 → 打印文件路径
+bcli sub BV1GJ411x7h7 --format txt   # 纯文本台词，喂给 LLM
+bcli dl BV1GJ411x7h7 --subs --cover  # 下载视频 + 字幕 + 封面
 ```
 
-外部只依赖系统 `curl`（传输：TLS 指纹与真实浏览器同系 + 自带 HTTP/2/续传）、`ffmpeg`、可选 `qrencode`。**不依赖 Python 运行时。**
+---
+
+## 输出契约（v2）
+
+`search` / `sub` / `info` 默认输出 **JSON、紧凑单行**。
+
+**成功**
+
+```json
+{"ok":true,"schema":"bilibili_cli.v2","data":{…}}
+```
+
+**失败**（stdout 同一行；人类可读细节同时打到 stderr）
+
+```json
+{"ok":false,"schema":"bilibili_cli.v2","error":{"code":"no_subtitle","message":"该视频没有可用字幕","hint":"这条没有可用字幕：换一条视频，或用 bcli info 看内容指标"}}
+```
+
+- `error.code` 是稳定枚举，`error.hint` 是**可直接执行的下一步**。
+- `--json` 保留为无作用别名（默认已输出 JSON）；`--text` 走人类可读输出。
+- 迁就旧调用面的 `--desc` 仍是 `--full` 的别名。
+
+### error.code 与退出码
+
+| code | 含义 | 退出码 |
+|---|---|---|
+| `invalid_input` / `invalid_target` | 参数或 BV 号 / 链接不合法 | 2 |
+| `network_error` | 网络、DNS、TLS、超时、空响应 | 3 |
+| `blocked` | 风控拦截（403/412/429 或网页拦截页） | 3 |
+| `upstream_error` | 接口改版 / 服务端异常 | 3 |
+| `no_result` / `no_subtitle` / `no_page` | 没搜到 / 没字幕 / 没这个分P | 4 |
+| `auth_required` | 未登录或登录态失效 | 5 |
+| `missing_dependency` | 缺 ffmpeg / qrencode | 6 |
+| `permission_denied` | 大会员、充电专属、版权 | 7 |
+
+> `list` / `dl` / `doctor` 这一轮仍是旧形状（人类输出 + `--json` 时的 `bilibili_cli.v1`）。
+> 迁移到 v2 信封是下一步，见「路线图」。
+
+---
 
 ## 命令
 
 ```bash
-bcli help                      # 总览；bcli help dl 看单命令详解
-bcli search <关键词> [-n 20] [--sort X] [--users] [--desc] [--json]
-bcli login                     # 网页扫码（决定 1080P / 字幕）；login --tv 走 TV 端
-bcli list <uid|链接> [-n 20] [--json] [--rights]
-bcli info <BV|链接> [--json]
+bcli help                      # 总览；bcli help <cmd> 看单命令详解
+bcli search <关键词> [-n 10] [--sort X] [--users] [--full] [--cursor TOKEN] [--no-fill] [--text]
+bcli sub <BV|链接...> [--page N | --all] [--lang CODE|all] [--format srt|txt|json] [-o DIR] [--text]
+bcli info <BV|链接> [--text]
+bcli login [--tv]
+bcli list <uid|链接> [-n 20] [--rights] [--json]
 bcli dl <BV|链接> [--audio] [--cover] [--quality Q] [--codec C] [--parallel N] [--subs] [--keep-parts] [-o DIR] [--json]
 bcli doctor
 ```
 
-`--parallel N`：分段并行下载（默认 4；`0/1`=单流；上限 8；仅 ≥32MB 生效，音频同规则）。
-实测同节点单连接被 CDN 压速时可达 **9.3×** 提速；分段与单流产物 md5 逐字节一致。
-`--cover`：同时保存封面 jpg（`.info.json` 的 `cover` 字段即其来源；封面失败只告警不影响主产物）。
+### `search`
 
-## 产物与 `.info.json`
-
-```
-~/Documents/bilibili_content/<UP主>/<YYYY-MM-DD>_<标题>.mp4   # 或 .m4a
-                                   同名 .info.json
-                                   同名 .jpg                    # --cover 时
-```
-
-`.info.json` 关键字段（schema `bilibili_cli.v1`，字段只增不删）：
+默认 `-n 10`，默认排序 `totalrank`（综合）。
 
 ```json
-{
-  "schema": "bilibili_cli.v1",
-  "id": "BV...", "title": "...", "url": "...",
-  "cover": "http://i0.hdslb.com/bfs/archive/….jpg",
-  "author": {"uid": "...", "name": "..."},
-  "published_at": "2026-10-20T11:00:00+08:00", "published_date": "2026-10-20",
-  "duration_sec": 2369, "duration_text": "39:29",
-  "quality": "1080P", "quality_id": 80, "codec": "avc1.640032",
-  "channel": "app",
-  "entitlement": {
-    "kind": "free",
-    "my_access": {"state": "yes", "text": "可播放", "best_quality": "1080P", "via": "app"}
-  }
-}
+{"ok":true,"schema":"bilibili_cli.v2","data":{"keyword":"露营","sort":"totalrank","count":10,"next":"<游标>",
+ "items":[{"bvid":"BV18s1UzJEAd","title":"…","url":"https://www.bilibili.com/video/BV18s1UzJEAd",
+   "author":{"mid":19035216,"name":"吃铁丝儿"},
+   "play":621,"duration_sec":980,"published_at":"2026-11-30T20:00:00+08:00"}]}}
 ```
+
+- 默认每条**只有 7 个键**（上面这些），够判断"要不要点开"。
+- `next` 是服务端分页游标；`--cursor <token>` 从它续页。
+- `--full` 追加：`aid`、`cover`、`desc`、`duration_text`、`pubdate`、`pages[]{page,cid,title,duration}`、`stats{play,danmaku,reply,favorite,coin,share,like}`。代价是每条多一次请求。
+- **排序补数**：`--sort stow` 自动补 `favorite`，`--sort dm` 带 `danmaku`；`--no-fill` 关掉。
+- `--users`：默认 `mid/name/url/fans`，`--full` 再加 `archives/level/sign/official/avatar`。
+- **字幕不在 search 里返回**（任何情况下）。要看视频内容用 `bcli sub`。
+
+### `sub`（字幕）
+
+```bash
+bcli sub BV1BT4y1u739                       # 默认第 1 个分P、中文优先、srt
+bcli sub BV1BT4y1u739 --all --format txt    # 全部分P，纯文本
+bcli sub BV1BT4y1u739 BV1GJ411x7h7 --lang all -o /tmp/subs
+```
+
+```json
+{"ok":true,"schema":"bilibili_cli.v2","data":{"count":1,"failed":0,"items":[
+  {"bvid":"BV1BT4y1u739","cid":193200068,"page":1,"lang":"ai-zh","format":"srt",
+   "path":"/var/folders/…/bcli-sub-1796010868-42137/BV1BT4y1u739.p1.ai-zh.srt","bytes":11963}]}}
+```
+
+- 位置参数支持**一条或多条**视频，逐个串行取；输出**恒为数组**，失败的条目进 `items[].error`。
+- `--page N` 指定分P / `--all` 全部；`--lang CODE` 指定语言，`all` 取全部，默认中文优先。
+- `--format srt`（默认，带时间轴）/ `txt`（纯台词）/ `json`（B 站原始条目）。
+- 默认输出目录：**每次调用新建的临时目录**，路径在 `items[].path` 返回；`-o DIR` 指定则用之。
+- **不是所有视频都有字幕**：没有时 `error.code = no_subtitle`（退出码 4），不要当失败重试。
+- 字幕接口需要 cookie：未登录返回 `auth_required`（退出码 5），先 `bcli login`。
+
+### `info`
+
+与 `search --full` **同一套字段**（同一个 `fetch_detail` 实现），额外带 `entitlement`（权益）与 `channels`（app / tv 通道可用性探测）：
+
+```
+bvid, aid, cid, title, url, author{mid,name},
+published_at, duration_sec, duration_text, desc, cover,
+stats{play,danmaku,reply,favorite,coin,share,like},
+pages[]{page,cid,title,duration}, subtitle_list[]{lan,lan_doc,url},
+entitlement{…, my_access{state,text,best_quality,via}}, channels[{channel,ok,max_quality,…}]
+```
+
+`--text` 是人类可读版（分P 列表、权益、通道探测）。
+
+### `dl`
+
+`--parallel N`：分段并行下载（默认 4；`0/1` = 单流；上限 8；仅 ≥32MB 生效）。
+同节点单连接被 CDN 压速时实测 **9.3×**；分段与单流产物 md5 逐字节一致。
+`--subs` 复用 `sub` 的实现（全部语言、srt、失败静默跳过）；`--cover` 另存封面。
 
 ---
 
-## 数据来源（全部实测可用）
+## 数据来源与风控纪律
 
-| 用途 | 接口 | 鉴权 | 说明 |
+全部接口在开发期**逐条实测**，下面记录的是"能稳定用"的路径，不是"文档上存在"的路径。
+
+| 用途 | 接口 | 鉴权 | 备注 |
 |---|---|---|---|
-| 视频/UP 主搜索 | `grpc.biliapi.net` → `bilibili.polymer.app.search.v1.Search/SearchAll` | 无 | **gRPC**；每页 20 条；匿名连打无风控 |
+| 视频/UP 搜索 | `grpc.biliapi.net` → `bilibili.polymer.app.search.v1.Search/SearchAll` | 无 | gRPC，每页 20，匿名连打不触发风控 |
 | UP 主搜索 | 同上 → `Search/SearchByType`（`type=2`） | 无 | `mid` 在 `Item.param` |
-| 简介 / 统计 | `bilibili.app.view.v1.View/View` | 无 | `arc.desc`(10) / `arc.stat`(23) |
+| 视频详情 | `api.bilibili.com/x/web-interface/view` | 无 | 分P、`rights`、统计、封面 |
+| 简介 / 统计（gRPC 侧） | `bilibili.app.view.v1.View/View` | 无 | `arc.desc` / `arc.stat` |
 | 投稿列表 | `app.bilibili.com/x/v2/space/archive/cursor` | appkey + md5 签名 | 匿名可用；绕开 web 端 WBI 的 412 |
-| 视频详情 | `api.bilibili.com/x/web-interface/view` | 无 | 分P、`rights`、`is_upower_exclusive` |
 | 播放流（app） | `api.bilibili.com/x/player/playurl` | appkey 签名 + cookie | 首选通道 |
-| 播放流（tv） | `api.bilibili.com/x/tv/playurl` | TV appkey + `access_token` | 降级通道；`is_proj=1`、`fnval=4048` |
-| 字幕 | `api.bilibili.com/x/player/v2` | cookie | `subtitle.subtitles[].subtitle_url` |
-| 网页/TV 扫码 | `passport.bilibili.com` | 无 / TV 签名 | generate → poll（poll 响应里收 cookie） |
+| 播放流（tv） | `api.bilibili.com/x/tv/playurl` | TV appkey + `access_token` | 降级通道 |
+| 字幕 | `api.bilibili.com/x/player/v2` → `subtitle_url` | cookie | 先拿 `cid`，再取字幕表 |
+| 网页 / TV 扫码 | `passport.bilibili.com` | 无 / TV 签名 | cookie 在 poll 响应里 |
 
-appkey/appsec 为客户端内公开常量（源码 `glue/creds.rs`）。
+**风控纪律（代码里是硬约束，不是注释）**
 
-> 下载流必须用浏览器 UA（`curl()` 默认 UA_WEB）：BiliDroid UA 直连流会被 CDN 403。
+- web 搜索 / 空间接口会被 **412 / gaia 挑战** → 一律不用；搜索只走匿名 gRPC，列表只走 app 签名接口。
+- 字幕接口 `x/player/v2` 最敏感：**串行、逐条、请求间 300~800ms 抖动，并发恒为 1**。
+- 循环请求（`search --full` 逐条、排序补数、`sub` 多条、`--all` 分P）全部串行 + 抖动。
+- 每个请求最多 2 次重试且只对网络类；收到 **403/412/429 或 HTML 拦截页即 `blocked`，不重试**。
+- 同一进程内对同一 `bvid` / `bvid@cid` 只请求一次（详情与字幕表都有去重）。
+- UA 纪律：API 请求用对应端 UA；下载流必须浏览器 UA + Referer（BiliDroid UA 直连流会被 CDN 403）。
 
 ---
 
 ## 实测结论（省得重复踩）
 
-1. **TV 端对普通 UGC 零收益**：app / tv 同视频逐帧 PSNR = ∞，差异仅 CDN 主机；app 的 CDN 更稳（tv 裸 IP 会断流）。默认顺序 `app → tv`。
-2. **权益绑定账号**：匿名 480P；cookie → 1080P；1080P+/4K 要大会员；充电专属要充电；app 与 tv 都拿不到就是拿不到。
-3. **App 搜索是 gRPC 不是 REST**：`x/v2/search/type` 已空壳；搜索卡无简介（服务端从不填 desc=11），`--desc` 逐条补一次 View。
-4. **web 搜索/空间接口会被 412/gaia 挑战**：列表统一走 app 签名接口。
+1. **TV 端对普通 UGC 零收益**：app / tv 同视频逐帧 PSNR = ∞，差异仅 CDN 主机；app 的 CDN 更稳。默认顺序 `app → tv`。
+2. **权益绑定账号**：匿名 480P；cookie → 1080P；1080P+/4K 要大会员；充电专属要充电。
+3. **App 搜索是 gRPC 不是 REST**：`x/v2/search/type` 已空壳；搜索卡不带简介，`--full` 才补。
+4. **搜索卡只有播放量与弹幕数**，收藏/点赞/投币/评论只能靠 View 逐条补 —— 这就是 `--sort stow` 需要补数的原因。
 5. **搜索排序实时抖动**（totalrank 第 2 条起会变）：任何对照验收一律配对跑。
-6. **长视频慢的根因是单连接压速**：≥32MB 自动分段并行（`--parallel` 可调）。
+6. **长视频慢的根因是单连接压速**：≥32MB 自动分段并行。
+7. **不是所有视频都有字幕**：有 AI 字幕的占多数，人工字幕少；拿不到就是拿不到，不要重试。
 
-## 错误分层与退出码
+---
 
-| 层级 | 触发 | 含义 |
-|---|---|---|
-| 网络 / 域名 | curl 6/7/56 | DNS 或端口不通 |
-| TLS / 超时 | 35/60 · 28 | 握手问题 / 被限速 |
-| 风控拦截 | HTTP 403/412/429 或 HTML | 出口特征被标记 |
-| 密钥 / 登录态 | `-101` / `-403` | 需重新登录 |
-| 接口改版 | `-400` / `-404` / 缺字段 | 参数或结构变了 |
-| 账号权益 | `-10403` / `87007` / `87008` / `76150` | 大会员 / 充电 / 版权 |
-| 频率 / 服务端 | `-509` / `-799` · 5xx | 打太快 / B 站侧 |
+## 产物与 `.info.json`
 
-退出码：`0` 成功 · `2` 参数错 · `3` 网络或接口 · `4` 搜索无结果 · `5` 需登录 · `6` 缺依赖 · `7` 权益不足
+```
+~/Documents/bilibili_content/<UP主>/<YYYY-MM-DD>_<标题>.mp4    # 或 .m4a
+                                   同名 .info.json
+                                   同名 .jpg                    # --cover 时
+```
 
-## 设计决策（为什么这么做）
+字幕（`dl --subs` 或 `sub -o DIR`）：`<bvid>.p<page>.<lang>.srt|txt|json`。
 
-1. **传输用系统 curl**：TLS 指纹同系浏览器，自带 HTTP/2 / `-C -` 续传 / `--retry`；不引入异步运行时。
-2. **gRPC 手写 protobuf**（`rust/proto`）：字段表即契约，无 tonic/tokio 依赖。
-3. **错误分层**（`rust/app/src/glue/err.rs`）：报错按层归属，文案与 Python 版逐字一致。
-4. **argparse 复刻层**（`rust/app/src/frontspec.rs`）：参数校验/报错/帮助文本逐字节复刻
-   Python argparse（含 repr 转义、报错优先级、缩写、负数字值）；`rust/app-cases/` 122 条
-   离线用例是回归基线（`rust-anything app replay . --build rust/app/target/release/bcli`）。
-5. **分段并行**（`--parallel`）：Range 探测 → 分段并发 → 拼接；任一段失败删半成品回退单流。
-6. **断流自动续传 + 半成品必删**：绝不把半截文件留给 Whisper 之类的下游。
-7. **单元即库**：`rust/{proto,parse,play,sign}` 是纯库（lift 后无绑定），各有 gate 验过的
-   行为基线（`cases.jsonl`）与联网测试。
+---
 
-## 已知坑（踩过的）
-
-| 坑 | 处理 |
-|---|---|
-| HttpOnly cookie | jar 里 `#HttpOnly_` 前缀**剥掉再解析**（`_read_jar`），丢前缀会丢 SESSDATA |
-| Set-Cookie 位置 | 扫码登录的 cookie 在 **poll** 响应里；poll 必须挂 cookie jar |
-| TV 轮询中间态 | `86039` 是顶层 code，用 `allow_codes` 收 |
-| 流地址直连 403 | 下载走 curl 默认浏览器 UA + Referer |
-| wire 生成器 | `rust-anything app wire` 每单元只认一个命令，多次 wire 后需手工核对路由表 |
-
-## 开发
+## 开发与测试
 
 ```
 rust/app                       前门二进制（clap + frontspec + glue + units）
 rust/{proto,parse,play,sign}   纯单元库（各含 cargo 测试与测试数据）
-rust/app-cases/                156 条离线回归基线（trycmd 格式）
+rust/app-cases/                174 条离线回归基线（trycmd 格式）
 ```
 
-> 开发期的过程文件（ADR 决策记录、任务书、移植计划、行为录制档案）已按
-> 「main 只留成品」清理，全部保留在 git 历史，`git log` 可查。
+**gate（每次改动都要全绿）**
 
-回归三件套：`cargo test`（五个 crate）· `cargo clippy -D warnings` ·
-`rust-anything app replay . --build rust/app/target/release/bcli`。
-网络命令的等价性用**配对冒烟**（Rust vs legacy Python 同查同下对比）。
+```bash
+cd rust/app && cargo fmt --check && cargo clippy --all-targets --release -- -D warnings
+for c in app proto parse play sign; do (cd rust/$c && cargo test --quiet); done
+rust-anything app replay . --build rust/app/target/release/bcli   # 174/174，fallback 0.0%
+```
 
-## 未来可做（等真有需求再说）
+- `frontspec.rs` 是 Python argparse 的逐字节复刻层（参数报错、帮助文本、缩写、负数值）；
+  改 CLI 必须同时改 `cli.rs` 与 `frontspec.rs`，否则 frontspec 会先报 `unrecognized arguments`。
+- 离线基线靠 `BCLI_FIXTURE_DIR` 夹具；夹具模式下**禁止回落网络**，否则基线会跟着线上播放量漂。
+- `SKILL.md` 是给 agent 的使用说明（命令、信封、错误码、字幕工作流、省上下文建议）。
 
-- `follow`：拉关注列表初始化订阅（`x/relation/followings`，需登录）
-- 番剧：`playurl_type=2` + `ep_id`；`pgc/view/web/season` 看剧集
-- 笔记流水线：`bcli dl --audio` → `mlx-whisper` → LLM 结构化笔记
+---
+
+## 路线图
+
+- `list` / `dl` / `doctor` 迁到 v2 信封（现在还是旧形状 + `--json`）。
+- `follow`：拉关注列表初始化订阅（`x/relation/followings`，需登录）。
+- 番剧：`playurl_type=2` + `ep_id`；`pgc/view/web/season` 看剧集。
+- 笔记流水线：`bcli sub --format txt` → LLM 结构化笔记。
+- 弹幕（XML / ASS）与批量选集：目前不做，`bilix` / `yutto` 已经做得很好。
 
 ---
 
 ## 致谢
 
-- **[bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)** —— B 站接口社区知识库；本项目的端点与 appkey 生态知识受益于它（每一条接口语义本项目均已独立实测验证）。
-- **[rust-anything](https://github.com/erkamyaman/rust-anything)** —— Python → Rust 迁移工具链（bridge / record / replay / lift）；本仓库的行为基线与逐字节对齐工作流由它驱动。
-- **[BBDown](https://github.com/nilaoda/BBDown)**（nilaoda）、**[yutto](https://github.com/yutto-dev/yutto)**、**[bdl](https://github.com/Yuelioi/bdl)**（Yuelioi）—— 同类开源项目；`--cover` 的功能对标来自 bdl。
-- **[aaa1115910/bv](https://github.com/aaa1115910/bv)** —— 搜索卡字段映射的交叉核对参照（legacy-python 分支时期）。
-- 原版 Python 实现（`legacy-python` 分支）—— 本仓库由此移植而来。
-
+- **[bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)** —— B 站接口社区知识库。
+- **[rust-anything](https://github.com/erkamyaman/rust-anything)** —— Python → Rust 迁移工具链（record / replay / lift），本仓库的 174 条行为基线与逐字节对齐工作流由它驱动。
+- **[BBDown](https://github.com/nilaoda/BBDown)**、**[yutto](https://github.com/yutto-dev/yutto)**、**[bdl](https://github.com/Yuelioi/bdl)**、**[bilix](https://github.com/HFrost0/bilix)** —— 同类开源项目，本项目的 `--cover`、分段并行与字幕格式对标来自它们。
+- 原版 Python 实现保留在 `legacy-python` 分支；`main` 只有 Rust。
