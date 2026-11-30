@@ -3,16 +3,17 @@
 //! dl 文本含 --parallel / --cover（ADR-014/017）。生成脚本：lift 提交说明。
 #![allow(clippy::needless_raw_string_hashes)]
 
-pub const TOP_HELP: &str = r#"usage: bilibili_cli [-h] {login,list,search,info,dl,doctor,help} ...
+pub const TOP_HELP: &str = r#"usage: bilibili_cli [-h] {login,list,search,info,sub,dl,doctor,help} ...
 
-B 站取用工具：登录 / 列投稿 / 看详情 / 下载（无状态，不含订阅逻辑）
+B 站取用工具：登录 / 列投稿 / 看详情 / 取字幕 / 下载（无状态，不含订阅逻辑）
 
 positional arguments:
-  {login,list,search,info,dl,doctor,help}
+  {login,list,search,info,sub,dl,doctor,help}
     login               扫码登录（默认网页；--tv 为云视听小电视）
     list                列出某 UP 主近 N 条投稿
     search              按关键词搜视频（--users 搜 UP 主）
     info                单视频详情：分P / 清晰度 / 各通道可用性
+    sub                 取视频字幕（srt / txt / json）
     dl                  下载视频或音频（app 首选，tv 降级备用）
     doctor              环境与登录态自检
     help                查看帮助（bcli help [command]）
@@ -21,7 +22,7 @@ optional arguments:
   -h, --help            show this help message and exit
 "#;
 
-pub const HELP_OVERVIEW: &str = r#"bilibili_cli — B 站取用工具（无状态：只登录、只列、只看、只下）
+pub const HELP_OVERVIEW: &str = r#"bilibili_cli — B 站取用工具（无状态：只登录、只搜、只列、只看、只取字幕、只下）
 
 用法: bcli <command> [参数]      # 看单个命令: bcli help <command>
 
@@ -30,6 +31,7 @@ pub const HELP_OVERVIEW: &str = r#"bilibili_cli — B 站取用工具（无状�
   search     关键词搜视频 / UP 主（走 App gRPC，无需登录）
   list       列出某 UP 主近 N 条投稿
   info       单视频详情：分P / 权益 / 两条通道可用性
+  sub        取视频字幕（SRT / TXT / JSON，需要登录）
   dl         下载视频或音频（app 首选，tv 降级）
   doctor     环境与登录态自检
   help       查看帮助
@@ -38,10 +40,12 @@ pub const HELP_OVERVIEW: &str = r#"bilibili_cli — B 站取用工具（无状�
   bcli login                               登录一次，长期有效
   bcli search "露营 装备" -n 5              按关键词搜视频
   bcli search "影视飓风" --users            搜 UP 主，拿 mid
-  bcli search "露营" -n 3 --desc            带简介和收藏/点赞数
+  bcli search "露营" -n 3 --full            带详情（简介 / 统计 / 分P）
   bcli list 23947287 -n 5                  看最近 5 条投稿
   bcli list 23947287 -n 10 --json         给 agent 用的结构化输出
   bcli info BV1ocsd6jErz                   这条能不能下、要不要钱
+  bcli sub BV1ocsd6jErz                    取字幕（默认 SRT）
+  bcli sub BV1ocsd6jErz --format txt       直接读台词
   bcli dl BV1Vbnn6iEfG --audio             只要音频（做笔记）
   bcli dl BV1Vbnn6iEfG --quality 720P      限制画质省磁盘
 
@@ -51,7 +55,7 @@ pub const HELP_OVERVIEW: &str = r#"bilibili_cli — B 站取用工具（无状�
   登录态     ~/.bilibili_cli/creds.json（权限 600）
   不做什么   订阅/轮询（交给 agent 侧）、番剧、web 播放通道
 
-退出码: 0 成功 / 2 参数错 / 3 网络或接口失败 / 5 需要登录
+退出码: 0 成功 / 2 参数错 / 3 网络或接口失败 / 4 无结果或无字幕 / 5 需要登录
         6 缺依赖 / 7 权益不足（大会员/充电）
 "#;
 
@@ -78,13 +82,19 @@ pub const HELP_DETAIL_LIST: &str = r#"bcli list <uid|链接> [-n 20] [--json] [-
       duration_sec / duration_text / views / cover / paid / badges
 "#;
 
-pub const HELP_DETAIL_SEARCH: &str = r#"bcli search <关键词> [-n 20] [--sort X] [--users] [--desc] [--json]
+pub const HELP_DETAIL_SEARCH: &str = r#"bcli search <关键词> [-n 10] [--sort X] [--users] [--full] [--cursor TOKEN] [--no-fill] [--text] [--json]
 
-  -n        条数，默认 20，上限 100（gRPC 每页 20，自动翻页）
+  -n        条数，默认 10，上限 100（gRPC 每页 20，自动翻页）
   --sort    totalrank 综合(默认) | play 最多播放 | new 最新 | dm 最多弹幕 | stow 最多收藏
   --users   搜 UP 主（返回 mid / 粉丝 / 投稿 / 等级 / 认证 / 签名）
-  --desc    补每条简介 + 收藏/点赞/投币（每条多一次请求，约 +130ms）
-  --json    schema: bilibili_cli.v1，type=search
+  --full    补详情字段：desc / stats{play,danmaku,reply,favorite,coin,share,like}
+            / cover / 分P（每条多一次请求，慢；--desc 是它的旧别名）
+  --cursor  从上一次返回的 cursor 接着拿下一页，省一次翻页请求
+  --no-fill 关掉自动翻页补齐：只返回这一页的原始结果（-n 大于 20 时最有用）
+  --text    人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
+  --json    无作用别名（默认已输出 JSON）
+
+字幕不在 search 里返回，要看视频内容用 bcli sub <BV>。
 
 通道：B 站 App 的 gRPC 接口（bilibili.polymer.app.search.v1），
       不需要登录、不需要 cookie、不碰浏览器，实测连打不触发风控。
@@ -92,12 +102,13 @@ pub const HELP_DETAIL_SEARCH: &str = r#"bcli search <关键词> [-n 20] [--sort 
 字段：视频 → bvid / aid / title / author / mid / play / danmaku
                 duration_text / duration_sec / pubdate / published_at / url
       UP 主 → mid / name / fans / archives / level / sign / official / url
-      --desc 追加 → desc（作者简介）/ stats{play,danmaku,reply,favorite,coin,share,like}
+      --full 追加 → desc / cover / stats{play,danmaku,reply,favorite,coin,share,like}
 
 例：bcli search "露营 装备" -n 5
-    bcli search "露营" --sort new --json
+    bcli search "露营" --sort new --text
     bcli search "影视飓风" --users
-    bcli search "露营" -n 3 --desc          # 带简介，适合直接看要不要点开
+    bcli search "露营" -n 3 --full          # 带详情，判断要不要点开
+    bcli search "露营" -n 40 --cursor <token> --no-fill
 "#;
 
 pub const HELP_DETAIL_INFO: &str = r#"bcli info <BV|链接> [--text] [--json]
@@ -178,7 +189,8 @@ pub const USAGE_LIST: &str = r#"usage: bilibili_cli list [-h] [-n LIMIT] [--json
 
 pub const SUBHELP_SEARCH: &str = r#"usage: bilibili_cli search [-h] [-n LIMIT]
                            [--sort {totalrank,play,new,dm,stow}] [--users]
-                           [--desc] [--json]
+                           [--full] [--cursor CURSOR] [--no-fill] [--text]
+                           [--json]
                            keyword
 
 positional arguments:
@@ -187,19 +199,70 @@ positional arguments:
 optional arguments:
   -h, --help            show this help message and exit
   -n LIMIT, --limit LIMIT
-                        条数，默认 20，上限 100
+                        条数，默认 10，上限 100
   --sort {totalrank,play,new,dm,stow}
                         totalrank 综合(默认) / play 最多播放 / new 最新 / dm 弹幕 / stow
                         收藏
   --users               搜 UP 主而不是视频
-  --desc                补每条简介与收藏/点赞/投币（每条多一次请求，约 +130ms）
-  --json
+  --full                补详情字段（desc / stats / cover / 分P），每条多一次请求
+  --cursor CURSOR       接着上一次的 cursor 取下一页
+  --no-fill             不自动翻页补齐 -n，只返回这一页
+  --text                人类可读输出
+  --json                无作用别名（默认已输出 JSON）
 "#;
 
 pub const USAGE_SEARCH: &str = r#"usage: bilibili_cli search [-h] [-n LIMIT]
                            [--sort {totalrank,play,new,dm,stow}] [--users]
-                           [--desc] [--json]
+                           [--full] [--cursor CURSOR] [--no-fill] [--text]
+                           [--json]
                            keyword
+"#;
+
+pub const HELP_DETAIL_SUB: &str = r#"bcli sub <BV|链接...> [--page N] [--all] [--lang CODE|all] [--format srt|txt|json] [-o DIR] [--text]
+
+用途：把视频字幕（含 AI 字幕）取下来 —— 读内容、做笔记、喂给 agent 的第一步。
+
+  <BV|链接...>  一个或多个视频（BV 号 / 视频链接），逐个串行取
+  --page N      分P 序号，默认 1
+  --all         取全部分P 的字幕（逐个串行 + 抖动，P 多时慢）
+  --lang CODE   语言代码，如 zh-CN / ai-zh / en-US；默认 all（所有可用语言）
+  --format      srt 字幕文件(默认) | txt 纯文本台词 | json 原始条目
+  -o DIR        输出目录，默认 ~/Documents/bilibili_content/<UP主>/
+  --text        人类可读输出（默认是 JSON 契约信封 bilibili_cli.v2）
+  --json        无作用别名（默认已输出 JSON）
+
+不是所有视频都有字幕，没有时返回 no_subtitle（退出码 4）。
+字幕接口需要 cookie：先 bcli login，未登录只能拿到空列表。
+文件名形如 <BV>_P1_<lang>.srt；一条视频多语言时全部取回。
+
+例：bcli sub BV1ocsd6jErz
+    bcli sub BV1ocsd6jErz --format txt
+    bcli sub BV1ocsd6jErz BV1GJ411x7h7 --lang ai-zh -o /tmp/subs
+    bcli sub BV1ocsd6jErz --all --format srt
+"#;
+
+pub const SUBHELP_SUB: &str = r#"usage: bilibili_cli sub [-h] [--page PAGE] [--all] [--lang LANG]
+                        [--format {srt,txt,json}] [-o OUT] [--text] [--json]
+                        cmd [cmd ...]
+
+positional arguments:
+  cmd                   BV 号或视频链接，可给多个
+
+optional arguments:
+  -h, --help            show this help message and exit
+  --page PAGE           分P 序号，默认 1
+  --all                 取全部分P 的字幕
+  --lang LANG           语言代码（如 ai-zh / zh-CN / en-US），默认 all
+  --format {srt,txt,json}
+                        字幕产物格式，默认 srt
+  -o OUT, --out OUT     输出目录（默认 __BCLI_HOME__/Documents/bilibili_content）
+  --text                人类可读输出
+  --json                无作用别名（默认已输出 JSON）
+"#;
+
+pub const USAGE_SUB: &str = r#"usage: bilibili_cli sub [-h] [--page PAGE] [--all] [--lang LANG]
+                        [--format {srt,txt,json}] [-o OUT] [--text] [--json]
+                        cmd [cmd ...]
 "#;
 
 pub const SUBHELP_INFO: &str = r#"usage: bilibili_cli info [-h] [--json] [--text] target
@@ -265,5 +328,5 @@ optional arguments:
 pub const USAGE_HELP: &str = r#"usage: bilibili_cli help [-h] [topic]
 "#;
 
-pub const TOP_USAGE: &str = r#"usage: bilibili_cli [-h] {login,list,search,info,dl,doctor,help} ...
+pub const TOP_USAGE: &str = r#"usage: bilibili_cli [-h] {login,list,search,info,sub,dl,doctor,help} ...
 "#;

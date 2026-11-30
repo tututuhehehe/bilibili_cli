@@ -19,9 +19,10 @@ use parse::pystr;
 
 use crate::front_texts::{
     HELP_DETAIL_DL, HELP_DETAIL_DOCTOR, HELP_DETAIL_INFO, HELP_DETAIL_LIST, HELP_DETAIL_LOGIN,
-    HELP_DETAIL_SEARCH, HELP_OVERVIEW, SUBHELP_DL, SUBHELP_DOCTOR, SUBHELP_HELP, SUBHELP_INFO,
-    SUBHELP_LIST, SUBHELP_LOGIN, SUBHELP_SEARCH, TOP_HELP, TOP_USAGE, USAGE_DL, USAGE_DOCTOR,
-    USAGE_HELP, USAGE_INFO, USAGE_LIST, USAGE_LOGIN, USAGE_SEARCH,
+    HELP_DETAIL_SEARCH, HELP_DETAIL_SUB, HELP_OVERVIEW, SUBHELP_DL, SUBHELP_DOCTOR, SUBHELP_HELP,
+    SUBHELP_INFO, SUBHELP_LIST, SUBHELP_LOGIN, SUBHELP_SEARCH, SUBHELP_SUB, TOP_HELP, TOP_USAGE,
+    USAGE_DL, USAGE_DOCTOR, USAGE_HELP, USAGE_INFO, USAGE_LIST, USAGE_LOGIN, USAGE_SEARCH,
+    USAGE_SUB,
 };
 
 pub enum Handled {
@@ -51,12 +52,20 @@ struct Opt {
     err_name: &'static str,
 }
 
+/// 位置参数槽容量：`Single` = argparse 默认单槽；`Multi` = `nargs="+"`（sub 用）。
+#[derive(Clone, Copy, PartialEq)]
+enum Arity {
+    Single,
+    Multi,
+}
+
 struct Cmd {
     name: &'static str,
     usage: &'static str,
     subhelp: &'static str,
     /// 必需位置参数名（doctor 为 None；help 有可选槽，走 has_slot）
     required: Option<&'static str>,
+    arity: Arity,
     opts: &'static [Opt],
 }
 
@@ -69,6 +78,7 @@ impl Cmd {
 
 const SORTS: &[&str] = &["totalrank", "play", "new", "dm", "stow"];
 const CODECS: &[&str] = &["avc", "hevc", "av1"];
+const FORMATS: &[&str] = &["srt", "txt", "json"];
 
 const CMDS: &[Cmd] = &[
     Cmd {
@@ -76,6 +86,7 @@ const CMDS: &[Cmd] = &[
         usage: USAGE_LOGIN,
         subhelp: SUBHELP_LOGIN,
         required: None,
+        arity: Arity::Single,
         opts: &[Opt {
             long: "tv",
             short: None,
@@ -88,6 +99,7 @@ const CMDS: &[Cmd] = &[
         usage: USAGE_LIST,
         subhelp: SUBHELP_LIST,
         required: Some("target"),
+        arity: Arity::Single,
         opts: &[
             Opt {
                 long: "limit",
@@ -114,6 +126,7 @@ const CMDS: &[Cmd] = &[
         usage: USAGE_SEARCH,
         subhelp: SUBHELP_SEARCH,
         required: Some("keyword"),
+        arity: Arity::Single,
         opts: &[
             Opt {
                 long: "limit",
@@ -140,6 +153,30 @@ const CMDS: &[Cmd] = &[
                 err_name: "--desc",
             },
             Opt {
+                long: "full",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--full",
+            },
+            Opt {
+                long: "cursor",
+                short: None,
+                kind: Kind::Str,
+                err_name: "--cursor",
+            },
+            Opt {
+                long: "no-fill",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--no-fill",
+            },
+            Opt {
+                long: "text",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--text",
+            },
+            Opt {
                 long: "json",
                 short: None,
                 kind: Kind::Flag,
@@ -152,6 +189,7 @@ const CMDS: &[Cmd] = &[
         usage: USAGE_INFO,
         subhelp: SUBHELP_INFO,
         required: Some("target"),
+        arity: Arity::Single,
         opts: &[
             Opt {
                 long: "json",
@@ -168,10 +206,62 @@ const CMDS: &[Cmd] = &[
         ],
     },
     Cmd {
+        name: "sub",
+        usage: USAGE_SUB,
+        subhelp: SUBHELP_SUB,
+        required: Some("cmd"),
+        arity: Arity::Multi,
+        opts: &[
+            Opt {
+                long: "page",
+                short: None,
+                kind: Kind::Int,
+                err_name: "--page",
+            },
+            Opt {
+                long: "all",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--all",
+            },
+            Opt {
+                long: "lang",
+                short: None,
+                kind: Kind::Str,
+                err_name: "--lang",
+            },
+            Opt {
+                long: "format",
+                short: None,
+                kind: Kind::Choice(FORMATS),
+                err_name: "--format",
+            },
+            Opt {
+                long: "out",
+                short: Some('o'),
+                kind: Kind::Str,
+                err_name: "-o/--out",
+            },
+            Opt {
+                long: "text",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--text",
+            },
+            Opt {
+                long: "json",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--json",
+            },
+        ],
+    },
+    Cmd {
         name: "dl",
         usage: USAGE_DL,
         subhelp: SUBHELP_DL,
         required: Some("target"),
+        arity: Arity::Single,
         opts: &[
             Opt {
                 long: "audio",
@@ -234,6 +324,7 @@ const CMDS: &[Cmd] = &[
         usage: USAGE_DOCTOR,
         subhelp: SUBHELP_DOCTOR,
         required: None,
+        arity: Arity::Single,
         opts: &[],
     },
     Cmd {
@@ -241,6 +332,7 @@ const CMDS: &[Cmd] = &[
         usage: USAGE_HELP,
         subhelp: SUBHELP_HELP,
         required: None,
+        arity: Arity::Single,
         opts: &[],
     },
 ];
@@ -310,9 +402,9 @@ fn consumable_value(v: &str) -> bool {
 }
 
 fn help_exit(cmd: &Cmd) -> Handled {
-    // `dl -h` 的 -o 默认值按 argparse 语义随用户 HOME 展开（原版 per-user 行为）；
+    // `dl -h` / `sub -h` 的 -o 默认值按 argparse 语义随用户 HOME 展开；
     // 其余命令的帮助文本无环境依赖，直接借用静态。
-    if cmd.name == "dl" {
+    if cmd.subhelp.contains("__BCLI_HOME__") {
         let home = std::env::var("HOME").unwrap_or_else(|_| "~".into());
         let rendered = cmd.subhelp.replace("__BCLI_HOME__", &home);
         return Handled::Exit {
@@ -382,7 +474,7 @@ fn push_positional(
     t: &str,
     idx: usize,
 ) {
-    if cmd.has_slot() && positionals.is_empty() {
+    if cmd.has_slot() && (cmd.arity == Arity::Multi || positionals.is_empty()) {
         positionals.push(t.to_string());
     } else {
         extras.push((idx, t.to_string()));
@@ -734,6 +826,7 @@ pub fn cmd_help(topic: Option<&str>) -> u8 {
         "list" => Some(HELP_DETAIL_LIST),
         "search" => Some(HELP_DETAIL_SEARCH),
         "info" => Some(HELP_DETAIL_INFO),
+        "sub" => Some(HELP_DETAIL_SUB),
         "dl" => Some(HELP_DETAIL_DL),
         "doctor" => Some(HELP_DETAIL_DOCTOR),
         _ => None,
@@ -744,7 +837,9 @@ pub fn cmd_help(topic: Option<&str>) -> u8 {
             0
         }
         None => {
-            eprint!("没有这个命令的帮助: {topic}\n\n可用：login, list, search, info, dl, doctor\n");
+            eprint!(
+                "没有这个命令的帮助: {topic}\n\n可用：login, list, search, info, sub, dl, doctor\n"
+            );
             2
         }
     }

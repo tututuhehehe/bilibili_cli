@@ -45,7 +45,7 @@ pub fn command() -> Command {
                     Arg::new("limit")
                         .short('n')
                         .long("limit")
-                        .default_value("20")
+                        .default_value("10")
                         .allow_hyphen_values(true)
                         .value_parser(py_int_cli),
                 )
@@ -56,7 +56,73 @@ pub fn command() -> Command {
                         .value_parser(["totalrank", "play", "new", "dm", "stow"]),
                 )
                 .arg(Arg::new("users").long("users").action(ArgAction::SetTrue))
-                .arg(Arg::new("desc").long("desc").action(ArgAction::SetTrue))
+                // --full 与 --desc 是同一个开关（同一个 id）。
+                // 保留 id="desc"（既有实现已在读它），--full 为可见别名：
+                // units 侧一律读 matches.get_flag("desc")，两个旗标都生效。
+                .arg(
+                    Arg::new("desc")
+                        .long("desc")
+                        .alias("full")
+                        .action(ArgAction::SetTrue),
+                )
+                .arg(
+                    Arg::new("cursor")
+                        .long("cursor")
+                        .num_args(1)
+                        .allow_hyphen_values(true)
+                        .value_parser(value_parser!(OsString)),
+                )
+                .arg(
+                    Arg::new("no_fill")
+                        .long("no-fill")
+                        .action(ArgAction::SetTrue),
+                )
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue))
+                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
+        )
+        .subcommand(
+            Command::new("sub")
+                .disable_help_flag(true)
+                .infer_long_args(true)
+                // 位置参数 1..N：BV 号 / 视频链接，可给多个（units/sub.rs 读 get_many("cmd")）
+                .arg(
+                    Arg::new("cmd")
+                        .required(true)
+                        .num_args(1..)
+                        .allow_hyphen_values(true)
+                        .value_parser(value_parser!(OsString)),
+                )
+                .arg(
+                    Arg::new("page")
+                        .long("page")
+                        .default_value("1")
+                        .allow_hyphen_values(true)
+                        .value_parser(py_int_cli),
+                )
+                .arg(Arg::new("all").long("all").action(ArgAction::SetTrue))
+                .arg(
+                    Arg::new("lang")
+                        .long("lang")
+                        .default_value("all")
+                        .num_args(1)
+                        .allow_hyphen_values(true)
+                        .value_parser(value_parser!(OsString)),
+                )
+                .arg(
+                    Arg::new("format")
+                        .long("format")
+                        .default_value("srt")
+                        .value_parser(["srt", "txt", "json"]),
+                )
+                .arg(
+                    Arg::new("out")
+                        .short('o')
+                        .long("out")
+                        .num_args(1)
+                        .allow_hyphen_values(true)
+                        .value_parser(value_parser!(OsString)),
+                )
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue))
                 .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
         )
         .subcommand(
