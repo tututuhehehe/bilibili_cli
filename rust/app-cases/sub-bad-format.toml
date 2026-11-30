@@ -1,0 +1,4 @@
+bin.name = "bilibili_cli"
+args = ["sub", "BV1ocsd6jErz", "--format", "zzz"]
+status.code = 2
+fs.sandbox = true

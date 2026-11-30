@@ -1,0 +1,7 @@
+bin.name = "bilibili_cli"
+args = ["sub", "BV1ocsd6jErz"]
+status.code = 5
+fs.sandbox = true
+
+[env]
+add = { HOME = "no-home" }
