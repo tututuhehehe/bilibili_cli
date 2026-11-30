@@ -1,0 +1,59 @@
+{
+  "ok": true,
+  "schema": "bilibili_cli.v2",
+  "data": {
+    "keyword": "露营",
+    "sort": "totalrank",
+    "count": 2,
+    "next": "CAISIDE1YjhlMTgyYjdiYzQzYjJiYTc0MTI5ZmM0NzRjMjIy",
+    "items": [
+      {
+        "bvid": "BV1K7tgzfEr4",
+        "title": "海边山脉-野营车探险_ASMR",
+        "url": "https://www.bilibili.com/video/BV1K7tgzfEr4",
+        "author": {
+          "mid": 235733713,
+          "name": "神秘的小白QAQ"
+        },
+        "play": 469488,
+        "duration_sec": 1519,
+        "published_at": "2025-08-04T16:24:42+08:00",
+        "aid": 114969496520225,
+        "cover": "http://i0.hdslb.com/bfs/archive/76e6fc5a0ec3784fa27643b934d0d2da9d1092be.jpg",
+        "duration_text": "25:19",
+        "pubdate": 1754295882,
+        "desc": "-",
+        "stats": {
+          "play": 470616,
+          "danmaku": 546,
+          "reply": 614,
+          "favorite": 16301,
+          "coin": 851,
+          "share": 2936,
+          "like": 17903
+        },
+        "pages": [
+          {
+            "page": 1,
+            "cid": 31478451712,
+            "title": "海边山脉-野营车探险_ASMR(满意)4K(1080P_60FPS)",
+            "duration": 1519
+          }
+        ],
+        "subtitle_list": []
+      },
+      {
+        "bvid": "BV1V2xz6vE6K",
+        "title": "【摇曳露营】全两季25话+SP5+剧场版 超清中字 未删减版",
+        "url": "https://www.bilibili.com/video/BV1V2xz6vE6K",
+        "author": {
+          "mid": 5306996,
+          "name": "櫻花动漫"
+        },
+        "play": 20917,
+        "duration_sec": 62741,
+        "published_at": "2026-10-31T08:52:34+08:00"
+      }
+    ]
+  }
+}
