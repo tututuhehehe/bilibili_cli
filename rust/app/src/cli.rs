@@ -92,7 +92,9 @@ pub fn command() -> Command {
                         .allow_hyphen_values(true)
                         .value_parser(value_parser!(OsString)),
                 )
-                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
+                // 默认就是 v2 JSON；--json 保留为无作用别名，--text 走人类可读输出。
+                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
         )
         .subcommand(
             Command::new("doctor")

@@ -152,12 +152,20 @@ const CMDS: &[Cmd] = &[
         usage: USAGE_INFO,
         subhelp: SUBHELP_INFO,
         required: Some("target"),
-        opts: &[Opt {
-            long: "json",
-            short: None,
-            kind: Kind::Flag,
-            err_name: "--json",
-        }],
+        opts: &[
+            Opt {
+                long: "json",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--json",
+            },
+            Opt {
+                long: "text",
+                short: None,
+                kind: Kind::Flag,
+                err_name: "--text",
+            },
+        ],
     },
     Cmd {
         name: "dl",

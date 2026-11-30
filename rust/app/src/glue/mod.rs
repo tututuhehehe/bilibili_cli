@@ -3,6 +3,7 @@
 
 pub mod creds;
 pub mod curl;
+pub mod detail;
 pub mod download;
 pub mod err;
 pub mod grpc;

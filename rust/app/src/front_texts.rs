@@ -100,16 +100,24 @@ pub const HELP_DETAIL_SEARCH: &str = r#"bcli search <关键词> [-n 20] [--sort 
     bcli search "露营" -n 3 --desc          # 带简介，适合直接看要不要点开
 "#;
 
-pub const HELP_DETAIL_INFO: &str = r#"bcli info <BV|链接> [--json]
+pub const HELP_DETAIL_INFO: &str = r#"bcli info <BV|链接> [--text] [--json]
 
 用途：下载前探路 —— 这条视频要不要钱、我能不能播、有哪些清晰度。
 
-输出：标题 / UP / 发布日期 / 时长 / 分P
-      🏷 内容类型：free(免费) | vip(会员专享) | charging(充电专属) | paid(付费)
-      🔑 账号权限：yes(可播放) | limited(仅低清晰度) | no(无权限) | unknown(需登录判断)
-      通道探测：app / tv 各自最高清晰度与轨道数
+输出（默认 JSON 契约信封，与 search --full 的字段完全一致）：
+      bvid / aid / cid / title / url / author{mid,name} / published_at
+      duration_sec / duration_text / desc / cover / stats{play,danmaku,reply,
+      favorite,coin,share,like} / pages[] / subtitle_list[]{lan,lan_doc,url}
+      / entitlement{kind,label,flags,my_access} / channels[app,tv]
 
-例：bcli info BV1ocsd6jErz --json
+  --text    人类可读：标题 / UP / 发布日期 / 时长 / 分P / 权益 / 通道探测
+  --json    无作用别名（默认已输出 JSON）
+
+  权益 my_access.state：yes(可播放) | limited(仅低清晰度) | no(无权限) | unknown(需登录判断)
+  通道探测：app / tv 各自最高清晰度与轨道数（2 次额外请求，只有 info 做）
+
+例：bcli info BV1ocsd6jErz
+    bcli info BV1ocsd6jErz --text
 "#;
 
 pub const HELP_DETAIL_DL: &str = r#"bcli dl <BV|链接> [--audio] [--cover] [--quality Q] [--codec C] [--parallel N] [--subs] [--keep-parts] [-o DIR] [--json]
@@ -194,17 +202,18 @@ pub const USAGE_SEARCH: &str = r#"usage: bilibili_cli search [-h] [-n LIMIT]
                            keyword
 "#;
 
-pub const SUBHELP_INFO: &str = r#"usage: bilibili_cli info [-h] [--json] target
+pub const SUBHELP_INFO: &str = r#"usage: bilibili_cli info [-h] [--json] [--text] target
 
 positional arguments:
   target
 
 optional arguments:
   -h, --help  show this help message and exit
-  --json
+  --json      无作用别名（默认已输出 JSON）
+  --text      人类可读输出（标题 / 分P / 权益 / 通道）
 "#;
 
-pub const USAGE_INFO: &str = r#"usage: bilibili_cli info [-h] [--json] target
+pub const USAGE_INFO: &str = r#"usage: bilibili_cli info [-h] [--json] [--text] target
 "#;
 
 pub const SUBHELP_DL: &str = r#"usage: bilibili_cli dl [-h] [--audio] [--cover] [--quality QUALITY]

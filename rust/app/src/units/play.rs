@@ -11,8 +11,9 @@ use play::port as play_port;
 use serde_json::{Map, Value, json};
 
 use crate::glue::creds::{access_text, load_creds, qn_label};
+use crate::glue::detail::{DetailOpts, fetch_detail};
 use crate::glue::download::{download_track, merge, save_subs};
-use crate::glue::err::{Failure, SCHEMA, fail_exit};
+use crate::glue::err::{Failure, SCHEMA, fail_exit, fail_exit_v2, ok_line};
 use crate::glue::http::view;
 use crate::glue::play::playurl;
 
@@ -23,9 +24,9 @@ pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
         .unwrap_or_default();
     let as_json = matches.get_flag("json");
     match command {
-        "info" => match cmd_info(&target, as_json) {
+        "info" => match cmd_info(&target, matches.get_flag("text")) {
             Ok(code) => ExitCode::from(code as u8),
-            Err(f) => fail_exit(f),
+            Err(f) => fail_exit_v2(f),
         },
         "dl" => {
             let quality = matches
@@ -67,7 +68,7 @@ fn i64_of(v: &Value, k: &str) -> i64 {
     v.get(k).and_then(|x| x.as_i64()).unwrap_or(0)
 }
 
-fn cmd_info(target: &str, as_json: bool) -> Result<u32, Failure> {
+fn cmd_info(target: &str, as_text: bool) -> Result<u32, Failure> {
     let t = match parse_port::parse_target(target.to_string()) {
         Ok(v) => v,
         Err(msg) => return Err(Failure::Die(msg)),
@@ -76,155 +77,50 @@ fn cmd_info(target: &str, as_json: bool) -> Result<u32, Failure> {
         return Err(Failure::Die("info 需要视频链接或 BV 号".into()));
     }
     let bvid = s_of(&t, "bvid");
-    let d = view(&bvid)?;
-    let creds = load_creds();
-    let aid = i64_of(&d, "aid");
-    let cid = i64_of(&d, "cid");
-    let pages = d
-        .get("pages")
-        .and_then(|x| x.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    let mut probes: Vec<Value> = Vec::new();
-    for ch in ["app", "tv"] {
-        match playurl(ch, aid, cid, 127, &creds, &bvid) {
-            Ok(pd) => {
-                let dash = pd.get("dash").cloned().unwrap_or(json!({}));
-                let vids = dash
-                    .get("video")
-                    .and_then(|x| x.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let best = vids
-                    .iter()
-                    .map(|v| v.get("id").and_then(|x| x.as_i64()).unwrap_or(0))
-                    .max()
-                    .unwrap_or(0);
-                let available: Vec<Value> = pd
-                    .get("accept_quality")
-                    .and_then(|x| x.as_array())
-                    .cloned()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|q| json!(qn_label(q.as_i64().unwrap_or(0))))
-                    .collect();
-                let mut p = Map::new();
-                p.insert("channel".into(), json!(ch));
-                p.insert("ok".into(), json!(true));
-                p.insert("max_quality".into(), json!(qn_label(best)));
-                p.insert("quality_id".into(), json!(best));
-                p.insert("tracks".into(), json!(vids.len()));
-                p.insert(
-                    "has_audio".into(),
-                    json!(dash.get("audio").is_some_and(|a| !a.is_null())),
-                );
-                p.insert("available".into(), Value::Array(available));
-                probes.push(Value::Object(p));
-            }
-            Err(Failure::Cli(e)) => {
-                let mut p = Map::new();
-                p.insert("channel".into(), json!(ch));
-                p.insert("ok".into(), json!(false));
-                p.insert("category".into(), json!(e.category));
-                p.insert("reason".into(), json!(e.summary));
-                probes.push(Value::Object(p));
-            }
-            Err(other) => return Err(other),
-        }
+    // 唯一数据来源：与 `search --full` 同一函数（字段天然一致）。
+    let d = fetch_detail(
+        &bvid,
+        &DetailOpts {
+            with_subs: true,
+            with_channels: true,
+        },
+    )?;
+    if as_text {
+        print_detail_text(&d)?;
+    } else {
+        println!("{}", ok_line(d));
     }
+    Ok(0)
+}
 
-    let pay_flags = play_port::entitlement_of(d.clone()).map_err(Failure::Raw)?;
-    let access =
-        play_port::access_of(probes.clone(), Some(pay_flags.clone())).map_err(Failure::Raw)?;
-
-    let pubdate = i64_of(&d, "pubdate");
-    let iso_s = parse_port::iso(pubdate).map_err(Failure::Raw)?;
-    let dur = i64_of(&d, "duration");
-    let owner = d.get("owner").cloned().unwrap_or(json!({}));
-    let mut out = Map::new();
-    out.insert("schema".into(), json!(SCHEMA));
-    out.insert("id".into(), json!(bvid));
-    out.insert("aid".into(), json!(aid));
-    out.insert("cid".into(), json!(cid));
-    out.insert(
-        "title".into(),
-        d.get("title").cloned().unwrap_or(json!(null)),
-    );
-    out.insert(
-        "url".into(),
-        json!(format!("https://www.bilibili.com/video/{bvid}")),
-    );
-    let mut author = Map::new();
-    author.insert(
-        "uid".into(),
-        owner.get("mid").cloned().unwrap_or(json!(null)),
-    );
-    author.insert(
-        "name".into(),
-        owner.get("name").cloned().unwrap_or(json!(null)),
-    );
-    out.insert("author".into(), Value::Object(author));
-    out.insert("published_at".into(), json!(iso_s));
-    out.insert("published_date".into(), json!(&iso_s[..10]));
-    out.insert("duration_sec".into(), json!(dur));
-    out.insert(
-        "duration_text".into(),
-        json!(parse_port::fmt_dur(dur as f64).map_err(Failure::Raw)?),
-    );
-    let pages_arr: Vec<Value> = pages
-        .iter()
-        .map(|p| {
-            json!({
-                "page": p.get("page").cloned().unwrap_or(json!(null)),
-                "cid": p.get("cid").cloned().unwrap_or(json!(null)),
-                "title": p.get("part").cloned().unwrap_or(json!(null)),
-                "duration": p.get("duration").cloned().unwrap_or(json!(null)),
-            })
-        })
-        .collect();
-    out.insert("pages".into(), Value::Array(pages_arr.clone()));
-    let mut ent = pay_flags.as_object().cloned().unwrap_or_default();
-    ent.insert("my_access".into(), access.clone());
-    out.insert("entitlement".into(), Value::Object(ent));
-    out.insert("channels".into(), Value::Array(probes.clone()));
-
-    if as_json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&Value::Object(out)).unwrap_or_default()
-        );
-        return Ok(0);
-    }
-
-    // 人类输出
-    let title = out.get("title").and_then(|x| x.as_str()).unwrap_or("");
-    let author_name = owner.get("name").and_then(|x| x.as_str()).unwrap_or("");
+/// `info --text`：逐字对齐 v1 的人类输出（标题 / 作者行 / 权益 / 分P / 通道探测）。
+fn print_detail_text(d: &Value) -> Result<(), Failure> {
+    let title = s_of(d, "title");
+    let bvid = s_of(d, "bvid");
+    let author = d.get("author").cloned().unwrap_or(json!({}));
+    let author_name = author
+        .get("name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let iso_s = s_of(d, "published_at");
+    let date = iso_s.get(..10).unwrap_or(&iso_s);
+    let duration_text = s_of(d, "duration_text");
+    let ent = d.get("entitlement").cloned().unwrap_or(json!({}));
+    let access = ent.get("my_access").cloned().unwrap_or(json!({}));
     let access_text = access.get("text").and_then(|x| x.as_str()).unwrap_or("");
     let reason = access.get("reason").and_then(|x| x.as_str()).unwrap_or("");
     let best_q = access
         .get("best_quality")
         .and_then(|x| x.as_str())
         .unwrap_or("");
+    let kind = ent.get("kind").and_then(|x| x.as_str()).unwrap_or("free");
+
     println!("{title}");
-    println!(
-        "  {author_name} · {} · {} · {bvid}",
-        &iso_s[..10],
-        out.get("duration_text")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-    );
-    let kind = pay_flags
-        .get("kind")
-        .and_then(|x| x.as_str())
-        .unwrap_or("free");
+    println!("  {author_name} · {date} · {duration_text} · {bvid}");
     if kind != "free" {
         println!(
             "  🏷 内容类型：{}",
-            pay_flags
-                .get("label")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
+            ent.get("label").and_then(|x| x.as_str()).unwrap_or("")
         );
     }
     let mut line = format!("  🔑 当前账号：{access_text}");
@@ -235,11 +131,17 @@ fn cmd_info(target: &str, as_json: bool) -> Result<u32, Failure> {
         line.push_str(&format!(" · 最高 {best_q}"));
     }
     println!("{line}");
+
+    let pages = d
+        .get("pages")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
     if pages.len() > 1 {
         println!("  分P：{} 个", pages.len());
         for p in pages.iter().take(10) {
             let page = p.get("page").and_then(|x| x.as_i64()).unwrap_or(0);
-            let part = p.get("part").and_then(|x| x.as_str()).unwrap_or("");
+            let part = p.get("title").and_then(|x| x.as_str()).unwrap_or("");
             let part40: String = part.chars().take(40).collect();
             let pdur =
                 parse_port::fmt_dur(p.get("duration").and_then(|x| x.as_i64()).unwrap_or(0) as f64)
@@ -248,7 +150,12 @@ fn cmd_info(target: &str, as_json: bool) -> Result<u32, Failure> {
         }
     }
     println!("  通道探测：");
-    for p in &probes {
+    let channels = d
+        .get("channels")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for p in &channels {
         let ch = p.get("channel").and_then(|x| x.as_str()).unwrap_or("");
         if p.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
             let tracks = p.get("tracks").and_then(|x| x.as_i64()).unwrap_or(0);
@@ -278,7 +185,7 @@ fn cmd_info(target: &str, as_json: bool) -> Result<u32, Failure> {
             );
         }
     }
-    Ok(0)
+    Ok(())
 }
 
 // ------------------------------------------------------------------ dl
