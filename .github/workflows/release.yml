@@ -142,7 +142,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             # 已发过：资产存在就不覆盖。重跑同一版本不该悄悄换产物（会让公式 sha 失配）
             if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$ASSET"; then
-              echo "release $TAG 已存在且含 $ASSET，跳过上传"
+              echo "release ${TAG} 已存在且含 ${ASSET}，跳过上传"
             else
               gh release upload "$TAG" "$RUNNER_TEMP/dist/$ASSET"
             fi
@@ -178,15 +178,23 @@ jobs:
           VER="${{ steps.v.outputs.ver }}"
           TMP="$RUNNER_TEMP/tap"
           git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${TAP_REPO}.git" "$TMP"
+
+          # 写权限预检：token 只有读权限时 clone 会成功、到最后 push 才 403，
+          # 这里提前问一次，报错直接给出要改哪个开关。
+          if ! git -C "$TMP" push --dry-run origin HEAD >/dev/null 2>&1; then
+            echo "token 对该 tap 仓库没有写权限：把 PAT 的 Repository permissions → Contents 改成 Read and write" >&2
+            exit 1
+          fi
+
           python3 .github/scripts/bump_formula.py "$TMP/Formula/bcli.rb" "$TAG" "$src_sha" "$asset_sha"
           cd "$TMP"
           if git diff --quiet; then
-            echo "公式已是 $TAG，无需提交"
+            echo "公式已是 ${TAG}，无需提交"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "bcli ${VER}：更新源码与 aarch64 预编译二进制"
+          git commit -am "bcli ${VER}: 更新源码与 aarch64 预编译二进制"
           git push origin HEAD
 
       - name: 校验安装命令可用
