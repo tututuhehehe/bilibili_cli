@@ -39,6 +39,28 @@ pub fn err_line(code: &str, message: &str) -> String {
     serde_json::to_string_pretty(&Value::Object(env)).unwrap_or_default()
 }
 
+/// 失败收尾：默认（JSON）模式把错误也装进信封，`--text` 保持人类报错。
+/// `error.code` 用错误分层名（`blocked` / `interface` / `network` …），退出码与
+/// `glue::err::fail_exit` 同映射（rights→7 / auth→5 / missing→6 / 其余→3）。
+fn json_error(f: Failure, text: bool) -> Result<u32, Failure> {
+    if text {
+        return Err(f);
+    }
+    match f {
+        Failure::Cli(e) => {
+            println!("{}", err_line(e.category, &e.summary));
+            let code = match e.category {
+                "rights" => 7,
+                "auth" => 5,
+                "missing" => 6,
+                _ => 3,
+            };
+            Ok(code)
+        }
+        other => Err(other),
+    }
+}
+
 pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
     if command == "doctor" {
         return match cmd_doctor() {
@@ -201,7 +223,10 @@ fn cmd_search(a: &SearchArgs) -> Result<u32, Failure> {
         users: a.users,
         cursor: a.cursor.as_deref(),
     };
-    let page = search_collect(&opts, a.n)?;
+    let page = match search_collect(&opts, a.n) {
+        Ok(page) => page,
+        Err(f) => return json_error(f, a.text),
+    };
     if page.items.is_empty() {
         if a.text {
             eprintln!("没有结果：{}", a.keyword);
@@ -243,7 +268,10 @@ fn cmd_search(a: &SearchArgs) -> Result<u32, Failure> {
         }
         let bvid = s_of(raw, "bvid");
         let detail = if (a.full || fill_key.is_some()) && !bvid.is_empty() {
-            cache.get(&bvid, a.full)?
+            match cache.get(&bvid, a.full) {
+                Ok(v) => v,
+                Err(f) => return json_error(f, a.text),
+            }
         } else {
             None
         };

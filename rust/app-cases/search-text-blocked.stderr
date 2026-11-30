@@ -1,0 +1,5 @@
+
+✗ 失败层级：风控拦截（通道 app）
+  原因：返回的是网页拦截页而不是 gRPC 帧
+  接口：/bilibili.polymer.app.search.v1.Search/SearchAll
+  建议：降低频率后重试；持续则换通道
