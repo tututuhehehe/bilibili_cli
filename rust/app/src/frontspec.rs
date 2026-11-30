@@ -69,8 +69,24 @@ impl Cmd {
 
 const SORTS: &[&str] = &["totalrank", "play", "new", "dm", "stow"];
 const CODECS: &[&str] = &["avc", "hevc", "av1"];
+const FORMATS: &[&str] = &["srt", "txt", "json"];
 
 const CMDS: &[Cmd] = &[
+    // ---- MERGE-HOOK：正式定义归 agent A（feat/contract）。若 A 已注册 sub，整体丢弃本提交。----
+    Cmd {
+        name: "sub",
+        usage: crate::front_texts::USAGE_SUB,
+        subhelp: crate::front_texts::SUBHELP_SUB,
+        required: Some("cmd"),
+        opts: &[
+            Opt { long: "page", short: None, kind: Kind::Int, err_name: "--page" },
+            Opt { long: "all", short: None, kind: Kind::Flag, err_name: "--all" },
+            Opt { long: "lang", short: None, kind: Kind::Str, err_name: "--lang" },
+            Opt { long: "format", short: None, kind: Kind::Choice(FORMATS), err_name: "--format" },
+            Opt { long: "out", short: Some('o'), kind: Kind::Str, err_name: "-o/--out" },
+            Opt { long: "text", short: None, kind: Kind::Flag, err_name: "--text" },
+        ],
+    },
     Cmd {
         name: "login",
         usage: USAGE_LOGIN,
@@ -374,7 +390,10 @@ fn push_positional(
     t: &str,
     idx: usize,
 ) {
-    if cmd.has_slot() && positionals.is_empty() {
+    if cmd.name == "sub" {
+        // MERGE-HOOK: variadic 位置参数（正式实现归 agent A）
+        positionals.push(t.to_string());
+    } else if cmd.has_slot() && positionals.is_empty() {
         positionals.push(t.to_string());
     } else {
         extras.push((idx, t.to_string()));
@@ -728,6 +747,7 @@ pub fn cmd_help(topic: Option<&str>) -> u8 {
         "info" => Some(HELP_DETAIL_INFO),
         "dl" => Some(HELP_DETAIL_DL),
         "doctor" => Some(HELP_DETAIL_DOCTOR),
+        "sub" => Some(crate::front_texts::HELP_DETAIL_SUB),
         _ => None,
     };
     match detail {

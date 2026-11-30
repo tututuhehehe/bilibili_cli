@@ -94,6 +94,46 @@ pub fn command() -> Command {
                 )
                 .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
         )
+        // ---- MERGE-HOOK：正式定义归 agent A（feat/contract）。若 A 已注册 sub，整体丢弃本提交。----
+        .subcommand(
+            Command::new("sub")
+                .disable_help_flag(true)
+                .infer_long_args(true)
+                .arg(
+                    Arg::new("cmd")
+                        .required(true)
+                        .num_args(1..)
+                        .value_parser(value_parser!(OsString)),
+                )
+                .arg(
+                    Arg::new("page")
+                        .long("page")
+                        .num_args(1)
+                        .value_parser(py_int_cli),
+                )
+                .arg(Arg::new("all").long("all").action(ArgAction::SetTrue))
+                .arg(
+                    Arg::new("lang")
+                        .long("lang")
+                        .num_args(1)
+                        .value_parser(value_parser!(OsString)),
+                )
+                .arg(
+                    Arg::new("format")
+                        .long("format")
+                        .default_value("srt")
+                        .value_parser(["srt", "txt", "json"]),
+                )
+                .arg(
+                    Arg::new("out")
+                        .short('o')
+                        .long("out")
+                        .num_args(1)
+                        .allow_hyphen_values(true)
+                        .value_parser(value_parser!(OsString)),
+                )
+                .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
+        )
         .subcommand(
             Command::new("doctor")
                 .disable_help_flag(true)

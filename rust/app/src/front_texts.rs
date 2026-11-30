@@ -258,3 +258,29 @@ pub const USAGE_HELP: &str = r#"usage: bilibili_cli help [-h] [topic]
 
 pub const TOP_USAGE: &str = r#"usage: bilibili_cli [-h] {login,list,search,info,dl,doctor,help} ...
 "#;
+
+// ---- MERGE-HOOK：正式定义归 agent A（feat/contract）。若 A 已注册 sub，整体丢弃本提交。----
+pub const SUBHELP_SUB: &str = r#"usage: bilibili_cli sub [-h] [--page N] [--all] [--lang LANG]
+                        [--format {srt,txt,json}] [-o OUT] [--text]
+                        cmd [cmd ...]
+
+positional arguments:
+  cmd                   视频链接或 BV 号（可多条）
+
+optional arguments:
+  -h, --help            show this help message and exit
+  --page N              只导出该分P（默认第 1 个分P）
+  --all                 遍历全部分P
+  --lang LANG           语言码或 all（默认中文优先）
+  --format {srt,txt,json}
+                        导出格式（默认 srt）
+  -o OUT, --out OUT     输出目录（默认临时目录新建）
+  --text                人类可读输出
+"#;
+
+pub const USAGE_SUB: &str = r#"usage: bilibili_cli sub [-h] [--page N] [--all] [--lang LANG]
+                        [--format {srt,txt,json}] [-o OUT] [--text]
+                        cmd [cmd ...]
+"#;
+
+pub const HELP_DETAIL_SUB: &str = SUBHELP_SUB;
