@@ -260,10 +260,10 @@ rust/app-cases/                174 条离线回归基线（trycmd 格式）
 **gate（每次改动都要全绿）**
 
 ```bash
-cd rust/app && cargo fmt --check && cargo clippy --all-targets --release -- -D warnings
-for c in app proto parse play sign; do (cd rust/$c && cargo test --quiet); done
-rust-anything app replay . --build rust/app/target/release/bcli   # 174/174，fallback 0.0%
+./scripts/gate.sh        # lock / fmt / clippy / 5 个 crate 的测试 / replay，一条命令跑完
 ```
+
+`replay`（174 条离线基线）依赖本机的 `rust-anything`，**不进 CI**，所以 GitHub Actions 绿不等于 gate 绿——push 前必须本地跑过 `./scripts/gate.sh`。缺 `rust-anything` 时脚本以退出码 2 结束（不算绿），只想跑前四步用 `--no-replay`。
 
 - `frontspec.rs` 是 Python argparse 的逐字节复刻层（参数报错、帮助文本、缩写、负数值）；
   改 CLI 必须同时改 `cli.rs` 与 `frontspec.rs`，否则 frontspec 会先报 `unrecognized arguments`。

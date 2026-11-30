@@ -4,18 +4,15 @@
 
 ## 交付前的 gate
 
-按顺序跑，任何一步红就不要提交：
-
 ```bash
-cd rust/app && cargo fmt --check
-cd rust/app && cargo clippy --all-targets --release -- -D warnings
-for c in app proto parse play sign; do (cd rust/$c && cargo test --quiet); done
-rust-anything app replay . --build rust/app/target/release/bcli
+./scripts/gate.sh        # 全绿才算做完；任何一步红就不要提交
 ```
 
-完成判定：`fmt` 无 diff、`clippy` 无输出、五个 crate 全 `ok`、replay **174/174** 且 `Fallback rate: 0.0%`。
+脚本按顺序跑五步并在末尾打一张汇总表：`lock`（`Cargo.lock` 与 `Cargo.toml` 一致）、`fmt`、`clippy -D warnings`、五个 crate 的 `cargo test`（逐 crate 比最少通过数，`cargo test` 空跑不算绿）、`replay`（基线 passed == total 且 total ≥ 174，`Fallback rate: 0.0%`）。退出码：**0 全绿 / 1 有红 / 2 本机缺 `rust-anything`**（gate 不完整，不是绿）；`--no-replay` 跳过第 5 步。
 
-`replay` 依赖本机的 `rust-anything`，所以在 CI 里不跑——**push 前必须本地跑过**。
+`parse` 与 `play` 目前没有单测，它们的正确性由 `replay` 基线与 `app` 的单测间接覆盖 —— 不要为了 gate 好看临时加测试。
+
+`replay` 依赖本机的 `rust-anything`，所以在 CI 里不跑——**push 前必须本地跑过 `./scripts/gate.sh`，CI 绿不等于 gate 绿**。
 
 ## 发版（两步，其余全自动）
 
