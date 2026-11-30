@@ -59,6 +59,13 @@ pub fn command() -> Command {
                 .arg(Arg::new("desc").long("desc").action(ArgAction::SetTrue))
                 .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
                 // MERGE-HOOK(任务 A)：search 新增 flag，与 A 的 cli.rs 合并去重。
+                .arg(
+                    Arg::new("cursor")
+                        .long("cursor")
+                        .num_args(1)
+                        .allow_hyphen_values(true)
+                        .value_parser(value_parser!(String)),
+                )
                 .arg(Arg::new("text").long("text").action(ArgAction::SetTrue)),
         )
         .subcommand(

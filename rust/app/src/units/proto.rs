@@ -57,6 +57,7 @@ pub fn run(command: &str, matches: &ArgMatches) -> ExitCode {
         users: matches.get_flag("users"),
         desc: matches.get_flag("desc"),
         text: matches.get_flag("text"),
+        cursor: matches.get_one::<String>("cursor").cloned(),
     };
 
     match cmd_search(&args) {
@@ -73,6 +74,8 @@ struct SearchArgs {
     users: bool,
     desc: bool,
     text: bool,
+    /// 服务端分页游标：给了就从该游标续页，`-n` 只控本次条数。
+    cursor: Option<String>,
 }
 
 fn cmd_doctor() -> Result<u32, Failure> {
@@ -190,7 +193,7 @@ fn cmd_search(a: &SearchArgs) -> Result<u32, Failure> {
         keyword: &a.keyword,
         sort: &a.sort,
         users: a.users,
-        cursor: None,
+        cursor: a.cursor.as_deref(),
     };
     let page = search_collect(&opts, a.n)?;
     if page.items.is_empty() {
