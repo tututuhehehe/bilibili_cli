@@ -87,8 +87,9 @@ bcli dl BV1GJ411x7h7 --subs --cover  # 下载视频 + 字幕 + 封面
 | `missing_dependency` | 缺 ffmpeg / qrencode | 6 |
 | `permission_denied` | 大会员、充电专属、版权 | 7 |
 
-> `list` / `dl` / `doctor` 这一轮仍是旧形状（人类输出 + `--json` 时的 `bilibili_cli.v1`）。
-> 迁移到 v2 信封是下一步，见「路线图」。
+**所有命令**默认都是这套信封（`search` / `sub` / `info` / `list` / `dl` / `doctor`）；
+`--text` 恢复人类可读输出。过程中的人话（`→ [app] 视频 1080P`、`✓ 合并完成`、`字幕 x.srt`）
+一律走 **stderr**，stdout 只留一行交付物。
 
 ---
 
@@ -158,7 +159,36 @@ entitlement{…, my_access{state,text,best_quality,via}}, channels[{channel,ok,m
 
 `--text` 是人类可读版（分P 列表、权益、通道探测）。
 
+### `list`（UP 主投稿）
+
+```json
+{"ok":true,"schema":"bilibili_cli.v2","data":{"author":{"mid":"23947287","name":"小约翰可汗"},
+ "total":270,"count":10,"items":[{"bvid":"BV1fbsb6GELA","title":"…","url":"https://www.bilibili.com/video/BV1fbsb6GELA",
+ "published_at":"2026-11-20T11:00:00+08:00","duration_sec":2105,"play":533582,"badges":["充电专属"]}]}}
+```
+
+`--rights` 逐条追加 `entitlement`（多一次请求/条），`--text` 是人类可读列表。
+
+### `doctor`
+
+```json
+{"ok":true,"schema":"bilibili_cli.v2","data":{"ok":true,
+ "checks":[{"name":"curl","ok":true,"detail":"已安装"},{"name":"login_web","ok":true,"detail":"<昵称>"},
+           {"name":"api_space","ok":true,"detail":"270"},{"name":"api_search","ok":true,"detail":"0.81s"}],
+ "binaries":[{"name":"ffmpeg","found":true}]}}
+```
+
+`data.ok` 是全项结论，退出码 `0` 全绿 / `3` 有硬性缺失（缺 ffmpeg 或接口不通）。`--text` 打印人类报告。
+
 ### `dl`
+
+```json
+{"ok":true,"schema":"bilibili_cli.v2","data":{"bvid":"BV1Zs1mz8EQR","title":"…","path":"/…/<标题>.m4a",
+ "bytes":522713,"audio_only":true,"quality":"1080P","quality_id":80,"codec":"avc1.640033",
+ "channel":"app","cover":null,"subs":["/…/<标题>.ai-zh.srt"],"info_json":"/…/<标题>.info.json"}}
+```
+
+`path` 是交付物绝对路径，`subs` 是本次写出的字幕文件，`info_json` 是旁路元数据。
 
 `--parallel N`：分段并行下载（默认 4；`0/1` = 单流；上限 8；仅 ≥32MB 生效）。
 同节点单连接被 CDN 压速时实测 **9.3×**；分段与单流产物 md5 逐字节一致。
@@ -213,6 +243,8 @@ entitlement{…, my_access{state,text,best_quality,via}}, channels[{channel,ok,m
                                    同名 .jpg                    # --cover 时
 ```
 
+`.info.json` 现在是 v2 命名：`schema: "bilibili_cli.v2"`、`bvid`（原 `id`）、`author.mid`（原 `author.uid`）。
+
 字幕（`dl --subs` 或 `sub -o DIR`）：`<bvid>.p<page>.<lang>.srt|txt|json`。
 
 ---
@@ -242,7 +274,6 @@ rust-anything app replay . --build rust/app/target/release/bcli   # 174/174，fa
 
 ## 路线图
 
-- `list` / `dl` / `doctor` 迁到 v2 信封（现在还是旧形状 + `--json`）。
 - `follow`：拉关注列表初始化订阅（`x/relation/followings`，需登录）。
 - 番剧：`playurl_type=2` + `ep_id`；`pgc/view/web/season` 看剧集。
 - 笔记流水线：`bcli sub --format txt` → LLM 结构化笔记。

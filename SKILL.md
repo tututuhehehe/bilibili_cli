@@ -44,12 +44,12 @@ bcli info BV1ocsd6jErz        # stats + entitlement + 通道
 | `search <关键词>` | 搜索（App gRPC，匿名可用） | `-n`（默认 10，上限 100）、`--sort totalrank\|play\|new\|dm\|stow`、`--users`、`--full`、`--cursor <token>`、`--no-fill`、`--text` |
 | `sub <BV...>` | 取字幕（srt / txt / json） | `--page N`、`--all`、`--lang <code\|all>`、`--format srt\|txt\|json`、`-o DIR`、`--text` |
 | `info <BV>` | 单条详情（与 `search --full` 字段一致） | `--text` |
-| `list <uid>` | UP 主近 N 条投稿 | `-n`（默认 20）、`--json`、`--rights` |
-| `dl <BV>` | 下载视频 / 音频 | `--audio`、`--quality`、`--subs`、`-o DIR`、`--json` |
-| `doctor` | 环境 / 登录态 / 接口连通自检 | — |
+| `list <uid>` | UP 主近 N 条投稿 | `-n`（默认 20）、`--rights`、`--text` |
+| `dl <BV>` | 下载视频 / 音频 | `--audio`、`--quality`、`--subs`、`-o DIR`、`--text` |
+| `doctor` | 环境 / 登录态 / 接口连通自检 | `--text`（默认输出 `data.checks[]`） |
 
-`search` / `sub` / `info` 默认就是 JSON；`list` / `dl` / `doctor` 默认人类输出，
-要 JSON 显式加 `--json`（schema 仍是 `bilibili_cli.v1`）。`bcli help <command>` 有全文。
+**所有命令**默认输出 JSON 信封；`--text` 是人类可读输出，`--json` 是无作用别名。
+过程进度（下载 / 合并 / 字幕）走 stderr，stdout 只有一行交付物。`bcli help <command>` 有全文。
 
 ## 输出信封
 
