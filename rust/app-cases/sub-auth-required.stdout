@@ -1,0 +1,1 @@
+{"ok":false,"schema":"bilibili_cli.v2","error":{"code":"auth_required","message":"字幕接口需要登录态：当前没有 cookie","hint":"先执行 bcli login"}}
