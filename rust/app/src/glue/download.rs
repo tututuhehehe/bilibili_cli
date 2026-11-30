@@ -8,11 +8,10 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use serde_json::Value;
-use sign::port as sign_;
 
 use super::curl::{CurlSpec, curl};
 use super::err::{CliError, Failure};
-use super::http::fetch_json;
+use super::subtitle::{export, has_subtitle_url, lang_of, subtitle_table, with_lang};
 
 /// `shutil.which` 的最小实现：沿 PATH 找可执行文件。
 pub fn which(name: &str) -> Option<PathBuf> {
@@ -106,90 +105,40 @@ pub fn merge(video: &Path, audio: &Path, out: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `_save_subs`（bilibili_cli.py:768）：每条字幕独立容错，失败静默跳过。
-pub fn save_subs(bvid: &str, cid: i64, stem: &Path, creds: &Value, referer: &str) {
-    let cookie = match sign_::cookie_header(creds.clone()) {
-        Ok(c) => c,
+/// `_save_subs`（bilibili_cli.py:768）：下载视频时顺带存字幕。
+/// 复用 `glue::subtitle`：取全部语言、srt 格式；每条独立容错，失败静默跳过，
+/// 不影响主产物（「取最多 2 条」的限制已放宽为全部）。
+pub fn save_subs(bvid: &str, cid: i64, stem: &Path, creds: &Value, _referer: &str) {
+    let table = match subtitle_table(bvid, cid, creds) {
+        Ok(t) => t,
         Err(_) => return,
     };
-    let j = match fetch_json(
-        &format!("https://api.bilibili.com/x/player/v2?bvid={bvid}&cid={cid}"),
-        &super::http::FetchSpec::new()
-            .referer(Some(referer))
-            .cookie(&cookie),
-    ) {
-        Ok(j) => j,
-        Err(_) => return,
+    let dir = match stem.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
     };
-    let items = j
-        .pointer("/data/subtitle/subtitles")
-        .and_then(|x| x.as_array())
-        .cloned()
-        .unwrap_or_default();
-    for (i, s) in items.iter().take(2).enumerate() {
-        let lang = s
-            .get("lan")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        let lang = if lang.is_empty() {
-            format!("sub{i}")
-        } else {
-            lang
-        };
-        let mut url = s
-            .get("subtitle_url")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        if url.starts_with("//") {
-            url = format!("https:{url}");
-        }
-        if url.is_empty() {
+    for (idx, entry) in table.iter().enumerate() {
+        if !has_subtitle_url(entry) {
             continue;
         }
-        let body = match curl(&url, &CurlSpec::new().referer(Some(referer))) {
-            Ok((b, _)) => b,
-            Err(_) => continue,
+        let lang = lang_of(entry, idx);
+        let annotated = with_lang(entry, &lang);
+        let Ok(exported) = export(bvid, cid, 1, &annotated, "srt", &dir) else {
+            continue;
         };
-        let data: Value = match serde_json::from_str(&body) {
-            Ok(v) => v,
-            Err(_) => continue,
+        // 产物命名沿用旧格式 `<stem>.<lang>.srt`（字幕挨着视频文件）。
+        let target = stem.with_extension(format!("{lang}.srt"));
+        let path = match std::fs::rename(&exported.path, &target) {
+            Ok(()) => target,
+            Err(_) => PathBuf::from(&exported.path),
         };
-        let segs = data
-            .get("body")
-            .and_then(|x| x.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let mut lines: Vec<String> = Vec::new();
-        for (idx, seg) in segs.iter().enumerate() {
-            let start = seg.get("from").and_then(|x| x.as_f64()).unwrap_or(0.0);
-            let end = seg.get("to").and_then(|x| x.as_f64()).unwrap_or(0.0);
-            let content = seg.get("content").and_then(|x| x.as_str()).unwrap_or("");
-            lines.push((idx + 1).to_string());
-            lines.push(format!("{} --> {}", srt_ts(start), srt_ts(end)));
-            lines.push(content.to_string());
-            lines.push(String::new());
-        }
-        let path = stem.with_extension(format!("{lang}.srt"));
-        if let Ok(mut f) = std::fs::File::create(&path) {
-            let _ = f.write_all(lines.join("\n").as_bytes());
-            println!(
-                "  字幕 {}",
-                path.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            );
-        }
+        println!(
+            "  字幕 {}",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        );
     }
-}
-
-fn srt_ts(x: f64) -> String {
-    // int(x // 3600), int(x % 3600 // 60), x % 60（Python floor 语义）
-    let h = x.div_euclid(3600.0) as i64;
-    let m = x.rem_euclid(3600.0).div_euclid(60.0) as i64;
-    let sec = x.rem_euclid(3600.0).rem_euclid(60.0);
-    format!("{h:02}:{m:02}:{:06.3}", sec).replace('.', ",")
 }
 
 #[cfg(test)]
@@ -330,7 +279,7 @@ mod segment_tests {
             (100u64, 3u64),
             (33_554_433, 4),
             (33_554_433, 8),
-            (u64::from(32 * 1024 * 1024), 8),
+            (32u64 * 1024 * 1024, 8),
             (7, 4),
             (4 * 1024 * 1024, 8),
         ] {
