@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "schema": "bilibili_cli.v2",
+  "error": {
+    "code": "no_result",
+    "message": "没有结果：露营"
+  }
+}

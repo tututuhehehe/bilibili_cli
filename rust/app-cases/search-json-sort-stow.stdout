@@ -1,0 +1,37 @@
+{
+  "ok": true,
+  "schema": "bilibili_cli.v2",
+  "data": {
+    "keyword": "露营",
+    "sort": "stow",
+    "count": 2,
+    "next": "CAISIDE1YjhlMTgyYjdiYzQzYjJiYTc0MTI5ZmM0NzRjMjIy",
+    "items": [
+      {
+        "bvid": "BV1K7tgzfEr4",
+        "title": "海边山脉-野营车探险_ASMR",
+        "url": "https://www.bilibili.com/video/BV1K7tgzfEr4",
+        "author": {
+          "mid": 235733713,
+          "name": "神秘的小白QAQ"
+        },
+        "play": 469488,
+        "duration_sec": 1519,
+        "published_at": "2025-08-04T16:24:42+08:00",
+        "favorite": 16301
+      },
+      {
+        "bvid": "BV1V2xz6vE6K",
+        "title": "【摇曳露营】全两季25话+SP5+剧场版 超清中字 未删减版",
+        "url": "https://www.bilibili.com/video/BV1V2xz6vE6K",
+        "author": {
+          "mid": 5306996,
+          "name": "櫻花动漫"
+        },
+        "play": 20917,
+        "duration_sec": 62741,
+        "published_at": "2026-10-31T08:52:34+08:00"
+      }
+    ]
+  }
+}

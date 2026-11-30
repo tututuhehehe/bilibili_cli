@@ -1,0 +1,5 @@
+bin.name = "bilibili_cli"
+args = ["search", "露营", "-n", "2", "--users", "--text"]
+env.add.BCLI_FIXTURE_DIR = "rust/fixtures/search"
+status.code = 0
+fs.sandbox = true

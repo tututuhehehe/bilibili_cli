@@ -1,0 +1,36 @@
+{
+  "ok": true,
+  "schema": "bilibili_cli.v2",
+  "data": {
+    "keyword": "露营",
+    "sort": "totalrank",
+    "count": 2,
+    "next": "CAMSIDE1YjhlMTgyYjdiYzQzYjJiYTc0MTI5ZmM0NzRjMjIy",
+    "items": [
+      {
+        "bvid": "BV1x517zdEQg",
+        "title": "【露营】帐篷里亮着暖灯，外面暴雨雷鸣下了一整夜，当助眠白噪音刚好",
+        "url": "https://www.bilibili.com/video/BV1x517zdEQg",
+        "author": {
+          "mid": 19035216,
+          "name": "吃铁丝儿"
+        },
+        "play": 2159,
+        "duration_sec": 3030,
+        "published_at": "2026-11-26T20:24:27+08:00"
+      },
+      {
+        "bvid": "BV1DZj765EhA",
+        "title": "雨夜独自在小车里过夜｜便宜饭、奇怪啤酒和没有夏季奖金",
+        "url": "https://www.bilibili.com/video/BV1DZj765EhA",
+        "author": {
+          "mid": 598378353,
+          "name": "小培荒野_"
+        },
+        "play": 171665,
+        "duration_sec": 1538,
+        "published_at": "2026-06-20T20:00:00+08:00"
+      }
+    ]
+  }
+}
